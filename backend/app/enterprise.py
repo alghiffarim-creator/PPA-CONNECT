@@ -1,0 +1,132 @@
+"""V2.9 second-factor, browser sessions, and protected backup helpers."""
+import base64, hashlib, hmac, json, os, secrets, struct, time, tempfile, subprocess, shutil, io, zipfile
+from pathlib import Path
+from cryptography.fernet import Fernet, InvalidToken
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+from fastapi import HTTPException
+
+COOKIE = '__Host-ppa_session'
+BROWSER_HEADER = 'X-PPA-Client'
+BACKUP_MAGIC = b'PPABACKUP1\x00'
+BACKUP_MAX = 128 * 1024 * 1024
+
+
+def browser_write(request):
+    # Custom header is not CORS-safelisted; reject ordinary cross-site forms.
+    if request.headers.get(BROWSER_HEADER) != 'web' or request.headers.get('sec-fetch-site') not in (None, 'same-origin'):
+        raise HTTPException(403, 'Permintaan browser tidak diizinkan')
+    origin = request.headers.get('origin')
+    if origin and origin != f'{request.url.scheme}://{request.headers.get("host", "")}' :
+        raise HTTPException(403, 'Origin browser tidak sesuai')
+
+
+def browser_https(request):
+    if request.url.scheme != 'https':
+        raise HTTPException(400, 'Login browser V2.9 memerlukan HTTPS tepercaya. Buka alamat https:// dari Vite.')
+
+
+def fernet(server_secret):
+    key = hmac.new(server_secret.encode(), b'ppa/v29/mfa/v1', hashlib.sha256).digest()
+    return Fernet(base64.urlsafe_b64encode(key))
+
+
+def seal(server_secret, uid, secret):
+    return fernet(server_secret).encrypt(f'{uid}:{secret}'.encode()).decode()
+
+
+def unseal(server_secret, uid, ciphertext):
+    try:
+        v = fernet(server_secret).decrypt(ciphertext.encode()).decode()
+        prefix, secret = v.split(':', 1)
+        if prefix != str(uid): raise ValueError()
+        return secret
+    except (InvalidToken, ValueError, AttributeError):
+        raise HTTPException(503, 'Kunci autentikator tidak dapat dibaca. Hubungi administrator server.')
+
+
+def new_secret():
+    return base64.b32encode(secrets.token_bytes(20)).decode()
+
+
+def totp(secret, step):
+    raw = base64.b32decode(secret)
+    digest = hmac.new(raw, struct.pack('>Q', step), hashlib.sha1).digest()
+    offset = digest[-1] & 15
+    return f'{(int.from_bytes(digest[offset:offset+4], "big") & 0x7fffffff) % 1000000:06d}'
+
+
+def matching_step(secret, code, now=None):
+    code = str(code).strip()
+    if len(code) != 6 or not code.isascii() or not code.isdigit(): return None
+    step = int(time.time() if now is None else now) // 30
+    for candidate in (step, step-1, step+1):
+        if candidate >= 0 and hmac.compare_digest(totp(secret, candidate), code): return candidate
+    return None
+
+
+def recovery_digest(server_secret, uid, code):
+    clean = str(code).strip().upper().replace('-', '')
+    return hmac.new(server_secret.encode(), f'ppa/recovery/v1/{uid}/{clean}'.encode(), hashlib.sha256).hexdigest()
+
+
+def new_recovery(server_secret, uid):
+    codes = ['-'.join([v[:4],v[4:8],v[8:12],v[12:]]) for v in (secrets.token_hex(8).upper() for _ in range(8))]
+    return codes, json.dumps([recovery_digest(server_secret,uid,c) for c in codes])
+
+
+def backup_key(passphrase, salt):
+    return Scrypt(salt=salt,length=32,n=2**15,r=8,p=1).derive(passphrase.encode())
+
+
+def encrypt_backup(data, passphrase):
+    if len(data)>BACKUP_MAX: raise ValueError('Backup terlalu besar')
+    salt, nonce = secrets.token_bytes(16), secrets.token_bytes(12)
+    header = BACKUP_MAGIC+salt+nonce
+    return header+AESGCM(backup_key(passphrase,salt)).encrypt(nonce,data,header)
+
+
+def decrypt_backup(data, passphrase):
+    n=len(BACKUP_MAGIC)
+    if not data.startswith(BACKUP_MAGIC) or len(data)>BACKUP_MAX+n+44 or len(data)<n+44: raise ValueError('Format backup tidak valid')
+    salt,nonce=data[n:n+16],data[n+16:n+28]
+    return AESGCM(backup_key(passphrase,salt)).decrypt(nonce,data[n+28:],data[:n+28])
+
+
+def scanner_state():
+    exe=os.getenv('PPA_CLAMSCAN','').strip()
+    return 'off' if not exe else 'configured' if (Path(exe).is_file() or shutil.which(exe)) else 'unavailable'
+
+
+def scan_upload(data, ext):
+    """Structural checks plus optional fail-closed local ClamAV scanning."""
+    # Disallow executables disguised by extension and legacy Office macros in new uploads.
+    if data.startswith((b'MZ',b'\x7fELF',b'#!')):
+        raise HTTPException(400,'Isi file tidak diizinkan')
+    if ext=='.pdf' and not data.startswith(b'%PDF-'):
+        raise HTTPException(400,'Isi PDF tidak sesuai ekstensi')
+    if ext in ('.doc','.xls'):
+        raise HTTPException(400,'Format Office lama tidak diterima. Simpan sebagai DOCX atau XLSX tanpa macro.')
+    if ext in ('.docx','.xlsx','.pptx'):
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as z:
+                rows=z.infolist(); names={r.filename for r in rows}
+                expected={'.docx':'word/document.xml','.xlsx':'xl/workbook.xml','.pptx':'ppt/presentation.xml'}[ext]
+                if len(rows)>2000 or sum(r.file_size for r in rows)>64*1024*1024 or '[Content_Types].xml' not in names or expected not in names: raise ValueError()
+                for r in rows:
+                    low=r.filename.lower();parts=low.replace('\\','/').split('/')
+                    if '..' in parts or low.startswith('/') or r.flag_bits&1 or 'vbaproject' in low or '/embeddings/' in low or low.endswith(('.exe','.dll','.js','.vbs','.bin')): raise ValueError()
+        except (ValueError,zipfile.BadZipFile,RuntimeError):
+            raise HTTPException(400,'Dokumen Office tidak valid atau berisi komponen yang diblokir')
+    exe=os.getenv('PPA_CLAMSCAN','').strip()
+    if not exe:return
+    if scanner_state()!='configured':raise HTTPException(503,'Pemindai file belum tersedia. Hubungi IT.')
+    fd,name=tempfile.mkstemp(suffix=ext)
+    try:
+        with os.fdopen(fd,'wb') as f:f.write(data)
+        try:
+            r=subprocess.run([exe,'--no-summary',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=45,check=False)
+        except (OSError,subprocess.TimeoutExpired):raise HTTPException(503,'Pemindai file gagal. Upload dibatalkan.')
+        if r.returncode==1:raise HTTPException(400,'File ditolak oleh pemindai keamanan')
+        if r.returncode!=0:raise HTTPException(503,'Pemindai file gagal. Upload dibatalkan.')
+    finally:Path(name).unlink(missing_ok=True)
