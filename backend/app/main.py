@@ -280,12 +280,26 @@ def user_dict(u):
 
 @app.on_event("startup")
 def seed_admin():
+    logger = logging.getLogger("uvicorn.error")
+    stage = "DATABASE"
     try:
+        logger.info("PPA startup: checking DATABASE")
         Base.metadata.create_all(bind=engine)
+        logger.info("PPA startup: DATABASE OK")
+        stage = "STORAGE"
+        logger.info("PPA startup: checking STORAGE")
         storage.check_ready()
+        logger.info("PPA startup: STORAGE OK")
+        stage = "VAPID"
         if cloud.CLOUD:push_transport.configure_cloud_key(SECRET_KEY)
-    except Exception:
-        raise RuntimeError("Startup failed: verify database, private storage and server secrets") from None
+        logger.info("PPA startup: VAPID OK")
+    except Exception as exc:
+        # Do not print exception messages, DSNs, SQL, or credentials.
+        original = getattr(exc, "orig", exc)
+        state = getattr(original, "sqlstate", None)
+        allowed = {"28P01", "28000", "42501", "3D000", "08001", "08006", "53300", "57P03", "42P01"}
+        logger.error("PPA STARTUP FAILED: stage=%s type=%s sqlstate=%s", stage, type(original).__name__, state if state in allowed else "unavailable")
+        raise RuntimeError("PPA startup failed at " + stage + "; see sanitized diagnostic above") from None
     db = SessionLocal()
     try:
         if not db.get(SecurityMigration,'v29_browser_cookie'):

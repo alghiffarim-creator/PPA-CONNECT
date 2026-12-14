@@ -29,7 +29,13 @@ def s3_client():
 def check_ready():
     if S3_MODE:
         try:s3_client().list_objects_v2(Bucket=BUCKET,MaxKeys=1)
-        except Exception:raise RuntimeError('Neon storage unavailable; verify endpoint, bucket and scoped storage credentials') from None
+        except Exception as exc:
+            # Only allow known S3 error codes into logs; never log response contents.
+            response = getattr(exc, 'response', {})
+            code = response.get('Error', {}).get('Code') if isinstance(response, dict) else None
+            allowed = ('AccessDenied', 'InvalidAccessKeyId', 'SignatureDoesNotMatch', 'NoSuchBucket', 'InvalidToken', 'ExpiredToken', 'InvalidRequest', 'NotImplemented', 'MethodNotAllowed', 'AuthorizationHeaderMalformed', '403', '404', '401', '501', '400')
+            logging.getLogger('uvicorn.error').error('PPA STORAGE CHECK FAILED: type=%s code=%s', type(exc).__name__, code if code in allowed else 'unavailable')
+            raise RuntimeError('Neon storage unavailable; verify endpoint, bucket and scoped storage credentials') from None
 
 def object_key(root,key):
     if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}',key):raise HTTPException(404,'File tidak ditemukan')
