@@ -1,9 +1,9 @@
-/* V3.1 Visual Motion: theme tokens, no changes to security or networking. */
+/* V3.1.1 Visual Motion */
 .content.ppa-animated-page{padding:0}
 .ppa-scroll-body{min-width:0;min-height:100%;width:100%;display:flow-root;padding:clamp(18px,3vw,38px)}
 @media(max-width:800px){.ppa-scroll-body{padding:18px 12px}}
-/* Motion handles page fades; GSAP handles selected headings and login. */
-:root[data-ppa-motion] .ppa-animated-page,:root[data-ppa-motion] .login-card{animation:none}
+/* GSAP controls page entrances and Motion controls interactive elements. */
+:root[data-ppa-motion] .ppa-animated-page,:root[data-ppa-motion] .login-card,:root[data-ppa-motion] .chat-layout,:root[data-ppa-motion] .message-row>.bubble{animation:none}
 :root[data-ppa-motion] .ppa-motion-card{animation:none;transition:box-shadow .2s ease,border-color .2s ease,background-color .2s ease}
 :root[data-ppa-motion] .ppa-motion-card:hover,:root[data-ppa-motion] .ppa-motion-card:active{transform:none}
 .ppa-motion-settings{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:18px 0;padding:16px;background:var(--soft);border:1px solid var(--line);border-radius:14px}
@@ -19,7 +19,7 @@
 /* Avoid animated geometry on small touch screens; preserve native scrolling. */
 @media(max-width:480px){.ppa-motion-settings{align-items:flex-start;gap:10px;padding:12px}.ppa-motion-switch{padding:7px;gap:5px}}
 /* Disable ornamental motion on request. Status/typing/loading feedback stays legible. */
-:root[data-ppa-motion=off] :is(.chat-layout,.social-card,.home-kicker i,.social-modal,.employee-dialog,.incoming-toast,.notification-menu){animation:none!important}
+:root[data-ppa-motion=off] :is(.chat-layout,.social-card,.home-kicker i,.home-alert-dot,.social-modal,.modal,.employee-dialog,.incoming-toast,.notification-menu,.message-action-menu){animation:none!important}
 :root[data-ppa-motion=off] .login-wrap:after{animation:none!important}
 :root[data-ppa-motion=off] :is(.sidebar,.nav-label,.ppa-motion-thumb,.ppa-motion-thumb:after,.home-stat,.quick-item,.moment-card){transition:none!important}
 :root[data-ppa-motion=off] :is(.home-stat,.quick-item,.moment-card):hover,:root[data-ppa-motion=off] :is(.home-stat,.quick-item,.moment-card):active{transform:none}
@@ -29,3 +29,136 @@
 :root[data-ppa-motion=on] .home-hero::before{content:'';position:absolute;pointer-events:none;inset:0;z-index:-1;background:linear-gradient(110deg,transparent 25%,#ffffff0e 47%,transparent 68%);transform:translateX(-110%);animation:ppa-hero-sheen .9s .08s ease-out both}
 @keyframes ppa-hero-sheen{from{transform:translateX(-110%)}to{transform:translateX(110%)}}
 @media(prefers-reduced-motion:reduce){:root[data-ppa-motion=on] .home-hero::before{display:none}}
+
+/* A theme-colored overlay clears during navigation without moving content or focus. */
+.main{position:relative;min-width:0}
+.ppa-page-curtain{
+  position:absolute;inset:72px 0 0;z-index:4;pointer-events:none;
+  opacity:0;transform-origin:right center;
+  background:linear-gradient(100deg,transparent,color-mix(in srgb,var(--accent) 15%,transparent) 50%,var(--bg));
+}
+.ppa-spotlight{
+  position:absolute;inset:0;z-index:5;pointer-events:none;opacity:0;
+  background:radial-gradient(280px circle at var(--spot-x,50%) var(--spot-y,50%),
+    color-mix(in srgb,var(--accent) 13%,transparent),transparent);
+  transition:opacity .2s ease-out;
+}
+:root[data-ppa-motion=on] .ppa-spotlight[data-visible]{opacity:1}
+
+.ppa-login{--login-glow:#387cda}
+:root[data-theme=ppa] .ppa-login{--login-glow:#d3394f}
+.ppa-login::before{z-index:-1}
+.ppa-login .ppa-spotlight{z-index:0}
+.ppa-login>:is(.login-card,.login-story){position:relative;z-index:1}
+:root[data-ppa-motion=on] .ppa-login{
+  background-image:radial-gradient(ellipse at center,color-mix(in srgb,var(--login-glow) 72%,transparent),transparent 65%),
+    radial-gradient(ellipse at center,color-mix(in srgb,var(--login-glow) 45%,transparent),transparent 65%);
+  background-size:110% 120%,98% 115%;
+  background-repeat:no-repeat;
+  background-position:-24vw -37vh,36vw 46vh;
+  animation:ppa-login-gradient 4.8s ease-in-out 1 both;
+}
+@keyframes ppa-login-gradient{
+  0%{background-position:-37vw -42vh,52vw 51vh}
+  60%{background-position:-10vw -21vh,24vw 31vh}
+  100%{background-position:-24vw -37vh,36vw 46vh}
+}
+@media (max-width:800px){.ppa-page-curtain{inset-block-start:64px}}
+@media (prefers-reduced-motion:reduce){
+  :root[data-ppa-motion=on] .ppa-login{animation:none}
+  .ppa-spotlight,.ppa-page-curtain{display:none}
+}
+:root[data-ppa-motion=off] .ppa-spotlight,
+:root[data-ppa-motion=off] .ppa-page-curtain{display:none}
+
+:root[data-ppa-motion=on] .main>.ppa-expanding{
+  animation:ppa-surface .55s ease-out both;
+}
+@keyframes ppa-surface{
+  0%,12%{background-color:var(--panel)}
+  40%{background-color:color-mix(in srgb,var(--accent) 10%,var(--panel))}
+  to{background-color:transparent}
+}
+
+.login-card .primary.login-submit{
+  justify-self:center;
+  justify-content:center;
+  width:100%;
+  height:49px;
+  min-width:48px;
+  padding:0;
+  overflow:hidden;
+  transition:none;
+}
+.login-submit>span{
+  width:100%;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:0 16px;
+  white-space:nowrap;
+}
+.login-submit[aria-busy=true]{opacity:1;cursor:progress}
+.login-submit[aria-busy=true]>span{justify-content:center}
+.login-submit[aria-busy=true]>.login-progress{padding:0}
+:root[data-ppa-motion=on] .login-spinner{animation:ppa-spin .85s linear infinite}
+@keyframes ppa-spin{to{transform:rotate(1turn)}}
+
+.directory-toolbar{
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  gap:12px;
+  margin-bottom:20px;
+}
+.ppa-expanding .directory-toolbar{position:relative;z-index:1}
+.directory-toolbar .directory-search{flex:1 1 220px;margin:0 0 0 auto;min-width:0}
+.directory-filters{
+  display:flex;
+  align-items:stretch;
+  gap:4px;
+  padding:4px;
+  background:var(--soft);
+  border:1px solid var(--line);
+  border-radius:15px;
+}
+.directory-filters button{
+  position:relative;
+  isolation:isolate;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  min-height:38px;
+  padding:8px 13px;
+  border-radius:11px;
+  color:var(--muted);
+  font-size:13px;
+  font-weight:600;
+}
+.directory-filters button[aria-pressed=true]{color:var(--accent)}
+.directory-selection{
+  position:absolute;
+  z-index:-1;
+  inset:0;
+  border-radius:inherit;
+  background:var(--panel);
+  box-shadow:0 1px 5px #0002;
+}
+.stat-number>span{display:inline-block}
+.directory-count{
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+  border-radius:8px;
+  padding:2px 6px;
+  background:var(--accent-soft);
+  color:var(--accent);
+}
+.directory-empty{padding:32px 12px;text-align:center;color:var(--muted)}
+@media(max-width:800px){
+  .directory-filters,.directory-toolbar .directory-search{width:100%;max-width:none}
+  .directory-filters button{flex:1;gap:5px;padding:7px 5px;font-size:12px}
+}
+@media(max-width:440px){
+  .directory-filters svg{display:none}
+}
