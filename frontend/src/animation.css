@@ -1,0 +1,31 @@
+/* V3.1 Visual Motion: theme tokens, no changes to security or networking. */
+.content.ppa-animated-page{padding:0}
+.ppa-scroll-body{min-width:0;min-height:100%;width:100%;display:flow-root;padding:clamp(18px,3vw,38px)}
+@media(max-width:800px){.ppa-scroll-body{padding:18px 12px}}
+/* Motion handles page fades; GSAP handles selected headings and login. */
+:root[data-ppa-motion] .ppa-animated-page,:root[data-ppa-motion] .login-card{animation:none}
+:root[data-ppa-motion] .ppa-motion-card{animation:none;transition:box-shadow .2s ease,border-color .2s ease,background-color .2s ease}
+:root[data-ppa-motion] .ppa-motion-card:hover,:root[data-ppa-motion] .ppa-motion-card:active{transform:none}
+.ppa-motion-settings{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:18px 0;padding:16px;background:var(--soft);border:1px solid var(--line);border-radius:14px}
+.ppa-motion-settings>div{min-width:0}.ppa-motion-settings h3{margin:0 0 5px;font-size:14px}.ppa-motion-settings p,.ppa-motion-settings small{font-size:12px;line-height:1.55;color:var(--muted)}
+.ppa-motion-switch{display:flex;align-items:center;gap:8px;flex-shrink:0;padding:8px 10px;min-height:40px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--fg);font-size:12px;font-weight:700}
+.ppa-motion-thumb{width:32px;height:18px;position:relative;border-radius:20px;background:var(--muted);opacity:.75;transition:background .2s,opacity .2s}
+.ppa-motion-thumb:after{content:'';position:absolute;inset:3px auto auto 3px;width:12px;height:12px;background:white;border-radius:50%;transition:transform .22s cubic-bezier(.2,.8,.2,1)}
+.ppa-motion-switch.is-on .ppa-motion-thumb{background:var(--accent);opacity:1}.ppa-motion-switch.is-on .ppa-motion-thumb:after{transform:translateX(14px)}
+.ppa-motion-switch:focus-visible,.ppa-motion-card:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+/* Subtle highlight; never move the sidebar or interactive geometry. */
+:root[data-ppa-motion=on] .sidebar nav button svg{transition:transform .22s cubic-bezier(.2,.8,.2,1)}
+@media (hover:hover) and (pointer:fine){:root[data-ppa-motion=on] .sidebar nav button:hover svg{transform:translateX(2px)}:root[data-ppa-motion=on] .primary:not(:disabled):hover,:root[data-ppa-motion=on] .send:not(:disabled):hover{filter:brightness(1.07)}}
+/* Avoid animated geometry on small touch screens; preserve native scrolling. */
+@media(max-width:480px){.ppa-motion-settings{align-items:flex-start;gap:10px;padding:12px}.ppa-motion-switch{padding:7px;gap:5px}}
+/* Disable ornamental motion on request. Status/typing/loading feedback stays legible. */
+:root[data-ppa-motion=off] :is(.chat-layout,.social-card,.home-kicker i,.social-modal,.employee-dialog,.incoming-toast,.notification-menu){animation:none!important}
+:root[data-ppa-motion=off] .login-wrap:after{animation:none!important}
+:root[data-ppa-motion=off] :is(.sidebar,.nav-label,.ppa-motion-thumb,.ppa-motion-thumb:after,.home-stat,.quick-item,.moment-card){transition:none!important}
+:root[data-ppa-motion=off] :is(.home-stat,.quick-item,.moment-card):hover,:root[data-ppa-motion=off] :is(.home-stat,.quick-item,.moment-card):active{transform:none}
+@media(prefers-reduced-motion:reduce){.ppa-motion-card,.ppa-motion-thumb,.ppa-motion-thumb:after,.sidebar nav button svg{transition:none!important}.ppa-motion-card:hover,.ppa-motion-card:active{transform:none}}
+
+/* One brief highlight on opening the dashboard, never a perpetual animation. */
+:root[data-ppa-motion=on] .home-hero::before{content:'';position:absolute;pointer-events:none;inset:0;z-index:-1;background:linear-gradient(110deg,transparent 25%,#ffffff0e 47%,transparent 68%);transform:translateX(-110%);animation:ppa-hero-sheen .9s .08s ease-out both}
+@keyframes ppa-hero-sheen{from{transform:translateX(-110%)}to{transform:translateX(110%)}}
+@media(prefers-reduced-motion:reduce){:root[data-ppa-motion=on] .home-hero::before{display:none}}
