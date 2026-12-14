@@ -14,27 +14,36 @@ def database_url(raw):
     if url.drivername in ('postgres','postgresql','postgresql+psycopg'):
         url=url.set(drivername='postgresql+psycopg')
         if CLOUD:
-            if not url.host or not url.host.endswith('.neon.tech'):
-                raise RuntimeError('Use a Neon PostgreSQL endpoint')
-            # Modern psycopg/libpq uses system trust store and hostname verification.
-            url=url.update_query_dict({'sslmode':'verify-full','sslrootcert':'system'})
+            host=(url.host or '').lower()
+            if any(k in url.query for k in ('host','hostaddr','port','service','servicefile')):
+                raise RuntimeError('Database connection routing overrides are not allowed')
+            if re.fullmatch(r'[a-z0-9.-]+\.neon\.tech',host):
+                # Keep public Neon connections verified against system trust roots.
+                url=url.update_query_dict({'sslmode':'verify-full','sslrootcert':'system'})
+            elif os.getenv('RAILWAY_PROJECT_ID') and re.fullmatch(r'[a-z0-9-]+\.railway\.internal',host):
+                # Railway's standard SSL-enabled Postgres template uses an internal
+                # certificate. Require TLS inside the isolated WireGuard network;
+                # never apply this policy to arbitrary public hosts.
+                url=url.difference_update_query(['sslrootcert']).update_query_dict({'sslmode':'require'})
+            else:
+                raise RuntimeError('Use a Neon endpoint or a private Railway PostgreSQL endpoint')
         elif 'sslmode' not in url.query:
             url=url.update_query_dict({'sslmode':'require'})
         return url
-    if CLOUD:raise RuntimeError('Cloud mode requires DATABASE_URL for Neon PostgreSQL')
+    if CLOUD:raise RuntimeError('Cloud mode requires a PostgreSQL DATABASE_URL')
     return url
 
 def public_hosts():
-    values=[os.getenv('RENDER_EXTERNAL_HOSTNAME',''),*os.getenv('PPA_PUBLIC_HOSTS','').split(',')]
+    values=[os.getenv('RENDER_EXTERNAL_HOSTNAME',''),os.getenv('RAILWAY_PUBLIC_DOMAIN',''),*os.getenv('PPA_PUBLIC_HOSTS','').split(',')]
     hosts={s.strip().lower() for s in values if s.strip()}
     if not hosts or any(not re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?',s) for s in hosts):
-        raise RuntimeError('Cloud mode requires RENDER_EXTERNAL_HOSTNAME or PPA_PUBLIC_HOSTS (hostname only)')
+        raise RuntimeError('Cloud mode requires a public hostname in PPA_PUBLIC_HOSTS (hostname only)')
     return hosts
 
 class RenderEdge:
-    """Only for Render's managed public HTTPS ingress, not an exposed bare HTTP port.
+    """Only for Render or Railway managed public HTTPS ingress, not an exposed bare HTTP port.
     Ignore untrusted forwarded headers; do not infer a client IP from them.
-    Render redirects public HTTP and terminates TLS before reaching this service.
+    The managed edge terminates public TLS before reaching this service.
     """
     def __init__(self, app, hosts): self.app=app;self.hosts=set(hosts)
     async def __call__(self,scope,receive,send):

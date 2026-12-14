@@ -155,7 +155,7 @@ class AccountMFA(Base):
     pending_until = Column(Integer, nullable=False, default=0)
     recovery = Column(Text, nullable=False, default='[]')
     last_step = Column(Integer, nullable=False, default=-1)
-app = FastAPI(title="PPA CONNECT API", version="3.0.0", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
+app = FastAPI(title="PPA CONNECT API", version="3.0.2", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
 APP_ORIGINS = {FRONTEND_ORIGIN, "http://127.0.0.1:5173"}
 app.add_middleware(CORSMiddleware, allow_origins=list(APP_ORIGINS), allow_credentials=False, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type", "X-PPA-Client", "X-PPA-User"])
 app.add_middleware(GuardMiddleware, origins=APP_ORIGINS)
@@ -288,7 +288,7 @@ def seed_admin():
         logger.info("PPA startup: DATABASE OK")
         stage = "STORAGE"
         logger.info("PPA startup: checking STORAGE")
-        storage.check_ready()
+        storage.check_ready(engine)
         logger.info("PPA startup: STORAGE OK")
         stage = "VAPID"
         if cloud.CLOUD:push_transport.configure_cloud_key(SECRET_KEY)
@@ -319,7 +319,7 @@ def seed_admin():
     finally: db.close()
 
 @app.get("/api/health")
-def health(): return {"status":"ok","service":"PPA CONNECT API","version":"3.0.0"}
+def health(): return {"status":"ok","service":"PPA CONNECT API","version":"3.0.2"}
 
 @app.post("/api/auth/login")
 def login(data: LoginIn, request: Request, response: Response, db: Session = Depends(db_session)):
@@ -976,7 +976,7 @@ def profile_update(data:ProfileIn,db:Session=Depends(db_session),user:User=Depen
             val=getattr(data,field);prior=getattr(p,field) or ''
             if val is None or val==profile_url(user.id,field,prior):continue
             val=validate_image(val,limit,edge)
-            if storage.S3_MODE and val:
+            if storage.object_mode() and val:
                 key=uuid.uuid4().hex+'.png';storage.put(PROFILE_DIR,key,base64.b64decode(val.split(',',1)[1]));new.append(key);val='object:'+key
             if prior.startswith('object:'):old.append(prior[7:])
             setattr(p,field,val)
@@ -1047,7 +1047,7 @@ class BackupIn(BaseModel):
 
 @app.post('/api/admin/backup')
 def admin_backup(data:BackupIn,db:Session=Depends(db_session),admin:User=Depends(admin_only)):
-    if engine.dialect.name!='sqlite':raise HTTPException(400,'Backup PostgreSQL dikelola melalui Neon; unduh snapshot SQLite hanya pada mode lokal.')
+    if engine.dialect.name!='sqlite':raise HTTPException(400,'Backup PostgreSQL dikelola melalui penyedia database; unduh snapshot SQLite hanya pada mode lokal.')
     reauthenticate(db,admin,data.password,data.otp,'backup')
     require_strong_password(data.passphrase)
     if hmac.compare_digest(data.password,data.passphrase):raise HTTPException(400,'Gunakan passphrase backup berbeda dari password akun.')
@@ -1196,7 +1196,7 @@ def push_test(data:PushEndpointIn,creds:HTTPAuthorizationCredentials=Depends(ses
 
 @app.get('/api/security/status')
 def security_status(db:Session=Depends(db_session),user:User=Depends(current_user)):
-    return {"version":"3.0.0", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":"neon" if storage.S3_MODE else "local", "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_rounds":600000, "login_attempts":5,
+    return {"version":"3.0.2", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_rounds":600000, "login_attempts":5,
             "login_window_seconds":300, "push_library":push_transport.transport_available(),
             "legacy_password_hash":not user.password_hash.startswith("pbkdf2_sha256$600000$")}
 
