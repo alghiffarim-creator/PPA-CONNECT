@@ -10,7 +10,7 @@ from .main import admin_only, app, current_user
 
 SITE = "ppa-tanjung"
 # Site owner-designated administrator for the read-only demo.
-DEMO_ADMIN_EMAIL_HASH = "3fc662fc11c554daa8c035052cb95c27097690ec0358c85e35700867085ea859"
+DEMO_ADMIN_EMAIL_HASH = "d44b0aeb2b8d12c34bed4de06dc0270151d3ef9238957b5ea2c155c152f7f931"
 
 
 def has_access(user):
