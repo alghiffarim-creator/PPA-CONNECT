@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="900" viewBox="0 0 1100 900" role="img" aria-labelledby="title desc">
+<title id="title">PPA Tanjung — Denah Site v1.1</title>
+<desc id="desc">Denah skematik: Gudang Belakang di atas, empat mess belakang mengapit Masjid PPA, Spotlight PPA tepat di depan atau bawah masjid, lima mess depan, lapangan minisoccer dan gerbang utama di bawah. Luas acuan 4.412,6 meter persegi. Bukan hasil survei.</desc>
+<defs>
+  <linearGradient id="bg" x2="1" y2="1"><stop stop-color="#071c32"/><stop offset="1" stop-color="#0b304b"/></linearGradient>
+  <pattern id="grid-small" width="20" height="20" patternUnits="userSpaceOnUse"><path d="M20 0H0V20" fill="none" stroke="#7bc0ae" stroke-width="0.65" opacity="0.55"/></pattern>
+  <pattern id="grid-large" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#grid-small)"/><path d="M100 0H0V100" fill="none" stroke="#559c8e" stroke-width="1.05" opacity="0.5"/></pattern>
+  <linearGradient id="mess-fill" x2="0" y2="1"><stop stop-color="#b6dfff"/><stop offset="1" stop-color="#7ec3ee"/></linearGradient>
+  <linearGradient id="warehouse-fill" x2="0" y2="1"><stop stop-color="#fce4e7"/><stop offset="1" stop-color="#f7bac9"/></linearGradient>
+  <linearGradient id="mosque-fill" x2="0" y2="1"><stop stop-color="#c5f7ce"/><stop offset="1" stop-color="#99dda9"/></linearGradient>
+  <linearGradient id="spotlight-fill" x2="0" y2="1"><stop stop-color="#fff5ca"/><stop offset="1" stop-color="#f8d779"/></linearGradient>
+  <marker id="dimension-arrow" viewBox="0 0 8 8" refX="4" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L8 4 0 8Z" fill="#b0d8e8"/></marker>
+  <clipPath id="site-clip"><rect width="660" height="668.6"/></clipPath>
+</defs>
+<g font-family="Arial, sans-serif">
+<rect width="1100" height="900" fill="url(#bg)"/>
+
+<text x="38" y="49" font-size="33" fill="#eaf5ff" font-weight="700" text-anchor="start" >PPA CONNECT</text>
+<text x="294" y="49" font-size="33" fill="#7ae4f4" font-weight="700" text-anchor="start" >| DENAH SITE</text>
+<text x="40" y="76" font-size="15" fill="#b3ccde" font-weight="400" text-anchor="start" >PPA TANJUNG  /  Referensi Live Radar</text>
+<rect x="885" y="25" width="180" height="32" rx="16" fill="#123852" stroke="#429fbb" stroke-width="1.2" />
+<text x="975" y="46" font-size="12" fill="#c8ecf5" font-weight="700" text-anchor="middle" >REFERENSI  v1.1</text>
+<rect x="22" y="96" width="1056" height="755" rx="15" fill="none" stroke="#43b7d6" stroke-width="1.5" />
+<g fill="none" stroke="#b0d8e8" stroke-width="1.1"><path d="M84 127H744" marker-start="url(#dimension-arrow)" marker-end="url(#dimension-arrow)"/><path d="M60 147V815.6" marker-start="url(#dimension-arrow)" marker-end="url(#dimension-arrow)"/><path d="M84 120V134 M744 120V134 M53 147H67 M53 815.6H67"/></g>
+<rect x="356" y="115" width="116" height="23" rx="5" fill="#0b263d" stroke="none" stroke-width="1" />
+<text x="414" y="131" font-size="14" fill="#e6f5fd" font-weight="700" text-anchor="middle" >± 66,00 m</text>
+<rect x="48" y="426" width="24" height="111" rx="5" fill="#0b263d" stroke="none" stroke-width="1" />
+<text x="64" y="481.5" font-size="14" fill="#e6f5fd" font-weight="700" text-anchor="middle" transform="rotate(-90 64 481.5)">± 66,86 m</text>
+<g id="site-plan" transform="translate(84 147)">
+<rect x="0" y="0" width="660" height="668.6" rx="2" fill="#dff3e8" stroke="#82d1ce" stroke-width="2.5" id="site-boundary"/>
+<g clip-path="url(#site-clip)">
+<rect x="0" y="0" width="660" height="668.6" rx="0" fill="url(#grid-large)" stroke="none" stroke-width="1" pointer-events="none"/>
+<g id="rear-warehouse" data-zone="warehouse">
+<rect x="115" y="8" width="430" height="76" rx="8" fill="url(#warehouse-fill)" stroke="#a44962" stroke-width="2" />
+<text x="330" y="40" font-size="19" fill="#512438" font-weight="700" text-anchor="middle" >GUDANG BELAKANG</text>
+<text x="330" y="59" font-size="11" fill="#72505b" font-weight="400" text-anchor="middle" >Sisi belakang</text>
+</g>
+<g id="mess-rear-row" data-count="4">
+<g id="mess-rear-1" data-zone="mess" data-label="MESS">
+<rect x="17" y="151" width="102" height="78" rx="7" fill="url(#mess-fill)" stroke="#285b91" stroke-width="1.8" />
+<text x="68.0" y="196.0" font-size="17" fill="#153b59" font-weight="700" text-anchor="middle" >MESS</text>
+</g>
+<g id="mess-rear-2" data-zone="mess" data-label="MESS">
+<rect x="133" y="151" width="102" height="78" rx="7" fill="url(#mess-fill)" stroke="#285b91" stroke-width="1.8" />
+<text x="184.0" y="196.0" font-size="17" fill="#153b59" font-weight="700" text-anchor="middle" >MESS</text>
+</g>
+<g id="mess-rear-3" data-zone="mess" data-label="MESS">
+<rect x="425" y="151" width="102" height="78" rx="7" fill="url(#mess-fill)" stroke="#285b91" stroke-width="1.8" />
+<text x="476.0" y="196.0" font-size="17" fill="#153b59" font-weight="700" text-anchor="middle" >MESS</text>
+</g>
+<g id="mess-rear-4" data-zone="mess" data-label="MESS">
+<rect x="541" y="151" width="102" height="78" rx="7" fill="url(#mess-fill)" stroke="#285b91" stroke-width="1.8" />
+<text x="592.0" y="196.0" font-size="17" fill="#153b59" font-weight="700" text-anchor="middle" >MESS</text>
+</g>
+</g>
+<g id="mess-front-row" data-count="5">
+<g id="mess-front-1" data-zone="mess" data-label="MESS">
+<rect x="17" y="334" width="114" height="86" rx="7" fill="url(#mess-fill)" stroke="#285b91" stroke-width="1.8" />
+<text x="74.0" y="383.0" font-size="17" fill="#153b59" font-weight="700" text-anchor="middle" >MESS</text>
+</g>
+<g id="mess-front-2" data-zone="mess" data-label="MESS">
+<rect x="145" y="334" width="114" height="86" rx="7" fill="url(#mess-fill)" stroke="#285b91" stroke-width="1.8" />
+<text x="202.0" y="383.0" font-size="17" fill="#153b59" font-weight="700" text-anchor="middle" >MESS</text>
+</g>
+<g id="mess-front-3" data-zone="mess" data-label="MESS">
+<rect x="273" y="334" width="114" height="86" rx="7" fill="url(#mess-fill)" stroke="#285b91" stroke-width="1.8" />
+<text x="330.0" y="383.0" font-size="17" fill="#153b59" font-weight="700" text-anchor="middle" >MESS</text>
+</g>
+<g id="mess-front-4" data-zone="mess" data-label="MESS">
+<rect x="401" y="334" width="114" height="86" rx="7" fill="url(#mess-fill)" stroke="#285b91" stroke-width="1.8" />
+<text x="458.0" y="383.0" font-size="17" fill="#153b59" font-weight="700" text-anchor="middle" >MESS</text>
+</g>
+<g id="mess-front-5" data-zone="mess" data-label="MESS">
+<rect x="529" y="334" width="114" height="86" rx="7" fill="url(#mess-fill)" stroke="#285b91" stroke-width="1.8" />
+<text x="586.0" y="383.0" font-size="17" fill="#153b59" font-weight="700" text-anchor="middle" >MESS</text>
+</g>
+</g>
+<g id="mosque" data-zone="mosque">
+<rect x="251" y="111" width="158" height="119" rx="8" fill="url(#mosque-fill)" stroke="#397b50" stroke-width="2" />
+<g fill="#286344"><path d="M311 163V153Q311 140 330 131Q349 140 349 153V163Z"/><rect x="307" y="162" width="46" height="5" rx="2"/><path d="M332 126a8 8 0 1 1 -5 -12a6 6 0 0 0 5 12Z"/></g>
+<text x="330" y="190" font-size="18" fill="#23523a" font-weight="700" text-anchor="middle" >MASJID</text>
+<text x="330" y="210" font-size="16" fill="#23523a" font-weight="700" text-anchor="middle" >PPA</text>
+</g>
+<g id="spotlight" data-zone="spotlight">
+<rect x="151" y="250" width="358" height="52" rx="7" fill="url(#spotlight-fill)" stroke="#b48b2a" stroke-width="1.8" />
+<text x="330" y="282" font-size="18" fill="#634b16" font-weight="700" text-anchor="middle" >SPOTLIGHT PPA</text>
+</g>
+<g id="minisoccer" data-zone="minisoccer">
+<rect x="148" y="462" width="364" height="149" rx="9" fill="#63ad53" stroke="#306e3d" stroke-width="2.5" />
+<rect x="158.0" y="472" width="57.333" height="129" rx="0" fill="#ffffff" stroke="none" stroke-width="1" opacity="0.075"/>
+<rect x="272.666" y="472" width="57.333" height="129" rx="0" fill="#ffffff" stroke="none" stroke-width="1" opacity="0.075"/>
+<rect x="387.332" y="472" width="57.333" height="129" rx="0" fill="#ffffff" stroke="none" stroke-width="1" opacity="0.075"/>
+<rect x="158" y="472" width="344" height="129" rx="2" fill="none" stroke="#e7f5d5" stroke-width="1.7" />
+<g fill="none" stroke="#e7f5d5" stroke-width="1.5"><path d="M330 472V601"/><circle cx="330" cy="536.5" r="22"/><rect x="158" y="504" width="34" height="65"/><rect x="468" y="504" width="34" height="65"/></g>
+<rect x="218" y="511" width="224" height="51" rx="5" fill="#63ad53" stroke="none" stroke-width="1" opacity="0.97"/>
+<text x="330" y="533" font-size="19" fill="#133e29" font-weight="700" text-anchor="middle" >LAPANGAN</text>
+<text x="330" y="554" font-size="19" fill="#133e29" font-weight="700" text-anchor="middle" >MINISOCCER</text>
+</g>
+<g id="main-gate" data-zone="gate">
+<rect x="162" y="632" width="336" height="36.6" rx="7" fill="#113b60" stroke="#30688d" stroke-width="1.5" />
+<text x="330" y="655" font-size="17" fill="#ffffff" font-weight="700" text-anchor="middle" >GERBANG UTAMA PPA</text>
+</g>
+<g id="live-marker-layer"/></g></g>
+<rect x="768" y="147" width="292" height="84" rx="10" fill="#102e49" stroke="#347f9a" stroke-width="1.2" />
+<text x="784" y="169" font-size="12" fill="#8fdaed" font-weight="700" text-anchor="start" >ORIENTASI DENAH</text>
+<text x="784" y="190" font-size="15" fill="#eaf5ff" font-weight="700" text-anchor="start" >↑  Belakang / gudang</text>
+<text x="784" y="211" font-size="15" fill="#eaf5ff" font-weight="700" text-anchor="start" >↓  Depan / gerbang</text>
+<rect x="768" y="244" width="292" height="230" rx="10" fill="#102e49" stroke="#347f9a" stroke-width="1.2" />
+<text x="784" y="268" font-size="13" fill="#8fdaed" font-weight="700" text-anchor="start" >KETERANGAN</text>
+<rect x="785" y="282" width="24" height="16" rx="3" fill="#f7bac9" stroke="#c3e3ec" stroke-width="0.7" />
+<text x="821" y="295" font-size="14" fill="#eaf5ff" font-weight="400" text-anchor="start" >Gudang Belakang</text>
+<rect x="785" y="311" width="24" height="16" rx="3" fill="#91cbf5" stroke="#c3e3ec" stroke-width="0.7" />
+<text x="821" y="324" font-size="14" fill="#eaf5ff" font-weight="400" text-anchor="start" >Mess (9 unit)</text>
+<rect x="785" y="340" width="24" height="16" rx="3" fill="#a6e9b2" stroke="#c3e3ec" stroke-width="0.7" />
+<text x="821" y="353" font-size="14" fill="#eaf5ff" font-weight="400" text-anchor="start" >Masjid PPA</text>
+<rect x="785" y="369" width="24" height="16" rx="3" fill="#f8d779" stroke="#c3e3ec" stroke-width="0.7" />
+<text x="821" y="382" font-size="14" fill="#eaf5ff" font-weight="400" text-anchor="start" >Spotlight PPA</text>
+<rect x="785" y="398" width="24" height="16" rx="3" fill="#63ad53" stroke="#c3e3ec" stroke-width="0.7" />
+<text x="821" y="411" font-size="14" fill="#eaf5ff" font-weight="400" text-anchor="start" >Lapangan Minisoccer</text>
+<rect x="785" y="427" width="24" height="16" rx="3" fill="#113b60" stroke="#c3e3ec" stroke-width="0.7" />
+<text x="821" y="440" font-size="14" fill="#eaf5ff" font-weight="400" text-anchor="start" >Gerbang Utama</text>
+<rect x="768" y="487" width="292" height="144" rx="10" fill="#102e49" stroke="#347f9a" stroke-width="1.2" />
+<text x="784" y="512" font-size="13" fill="#8fdaed" font-weight="700" text-anchor="start" >RINGKASAN MESS</text>
+<text x="784" y="556" font-size="43" fill="#edf9ff" font-weight="700" text-anchor="start" >9</text>
+<text x="818" y="555" font-size="17" fill="#c4dce9" font-weight="700" text-anchor="start" >unit mess</text>
+<text x="785" y="586" font-size="15" fill="#eaf5ff" font-weight="700" text-anchor="start" >4  belakang</text>
+<text x="922" y="586" font-size="15" fill="#eaf5ff" font-weight="700" text-anchor="start" >5  depan</text>
+<text x="785" y="612" font-size="11" fill="#b8d4e4" font-weight="400" text-anchor="start" >Tanpa nama atau nomor bangunan.</text>
+<rect x="768" y="644" width="292" height="171.6" rx="10" fill="#102e49" stroke="#347f9a" stroke-width="1.2" />
+<text x="784" y="669" font-size="13" fill="#8fdaed" font-weight="700" text-anchor="start" >UKURAN &amp; LUAS ACUAN</text>
+<text x="784" y="696" font-size="17" fill="#eaf5ff" font-weight="700" text-anchor="start" >± 66,00 × 66,86 m</text>
+<text x="784" y="732" font-size="32" fill="#8deafa" font-weight="700" text-anchor="start" >4.412,6 m²</text>
+<text x="784" y="764" font-size="12" fill="#c4dce9" font-weight="400" text-anchor="start" >Dimensi bangunan ilustratif.</text>
+<text x="784" y="782" font-size="12" fill="#c4dce9" font-weight="400" text-anchor="start" >Belum dikalibrasi ke GPS.</text>
+<text x="40" y="878" font-size="12" fill="#b3ccde" font-weight="400" text-anchor="start" >SKEMATIK  •  Posisi dan ukuran bangunan belum disurvei. Orientasi geografis dan batas aktual perlu dikonfirmasi.</text>
+</g></svg>

@@ -1,0 +1,26 @@
+.radar-board{display:grid;gap:16px}
+.radar-board>header,.radar-map footer,.radar-board>footer,.radar-layout aside p{color:var(--muted);font-size:.88rem;line-height:1.55}
+.radar-board>header b{display:inline-block;background:var(--accent-soft);color:var(--accent);border-radius:6px;padding:2px 8px;margin-right:6px}
+.radar-layout,.radar-kpis,.radar-filters{display:grid;gap:12px}
+.radar-kpis,.radar-filters{grid-template-columns:repeat(3,minmax(0,1fr))}
+.radar-kpis span,.radar-map,.radar-layout aside{border:1px solid var(--line);border-radius:16px;background:var(--panel);min-width:0}
+.radar-kpis span{padding:14px;color:var(--muted);font-size:.84rem}
+.radar-kpis strong{display:block;font-size:1.65rem;color:var(--fg)}
+.radar-layout{grid-template-columns:minmax(0,2fr) minmax(200px,1fr);align-items:start}
+.radar-filters label{display:grid;gap:5px;font-size:.82rem}
+.radar-filters :is(input,select){width:100%;min-width:0}
+.radar-map header,.radar-map footer,.radar-layout aside{padding:14px}
+.radar-map header{display:flex;align-items:center;justify-content:space-between;gap:5px}
+.radar-map button,.radar-layout aside button{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px;color:var(--fg)}
+.radar-map button:disabled{opacity:.45}
+.radar-viewport{overflow:auto;max-height:65vh;background:#dff3e8}
+.radar-viewport svg{display:block;height:auto}
+.radar-viewport g[role=button]{cursor:pointer}
+.radar-layout aside button{width:100%;text-align:left;margin:.2rem 0}
+.radar-layout aside button[aria-pressed=true]{border-color:var(--accent)}
+.radar-layout aside small{display:block;border-left:4px solid;padding-left:6px;margin-top:4px}
+.radar-layout aside section{margin-top:1rem;border-top:1px solid var(--line);padding-top:1rem}
+@media(max-width:760px){.radar-layout{grid-template-columns:1fr}.radar-filters{grid-template-columns:1fr 1fr}.radar-filters label:first-child{grid-column:1/-1}.radar-kpis span{padding:9px}}
+.radar-legend{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:8px}
+.radar-legend span{display:inline-flex;align-items:center;gap:4px}
+.radar-legend i{width:9px;height:9px;border-radius:50%}
