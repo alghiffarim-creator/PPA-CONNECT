@@ -1,8 +1,8 @@
 """Short-lived, device-reported presence for the single-worker Tanjung service."""
 import asyncio
 import secrets
-from time import monotonic
-from dataclasses import dataclass
+from time import monotonic, time
+from dataclasses import dataclass, asdict
 from threading import Lock
 
 from fastapi import Depends, HTTPException
@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from .main import current_user, db_session, decode_token, session_credentials, valid_session
-from . import radar
+from . import radar, site_projection
 from .radar import FieldShift, SITE, app, shift_status
 
 TTL = 45
@@ -23,6 +23,9 @@ class Presence:
     key: str
     deadline: float
     sequence: int = 0
+    precise: bool = False
+    point: dict | None = None
+    sampled: int = 0
 
 
 # One current share per assignment. Never persist a sample or a trail.
@@ -41,16 +44,20 @@ def clear_shift(shift):
         _active.pop((shift.id, shift.user_id), None)
 
 
-def remaining(shift, now, db):
+def current_status(shift, now, db):
     if shift_status(shift, now) != "Dalam shift":
-        return 0
+        return {"radius_seconds": 0}
     with _lock:
         record = _active.get((shift.id, shift.user_id))
     if not record or not record.sequence:
-        return 0
+        return {"radius_seconds": 0}
     if not valid_session(db, shift.user_id, record.session):
-        return 0
-    return max(0, int(record.deadline - monotonic()))
+        return {"radius_seconds": 0}
+    seconds = max(0, int(record.deadline - monotonic()))
+    result = {"radius_seconds": seconds}
+    if record.point and seconds and site_projection.calibration:
+        result["position"] = {**record.point, "age": max(0, int(time() - record.sampled / 1000))}
+    return result
 
 
 def window(shift, now):
@@ -72,7 +79,9 @@ def availability(shift=Depends(my_shift)):
     if not shift:
         return {}
     now = radar.site_now()
-    return {"shift": shift.id, "status": shift_status(shift, now), "end": shift.end,
+    config = site_projection.calibration
+    zones = [asdict(z) for z in config.zones] if config and window(shift, now) else []
+    return {"zones": zones, "shift": shift.id, "status": shift_status(shift, now), "end": shift.end,
             "seconds": window(shift, now)}
 
 
@@ -81,11 +90,24 @@ class Start(BaseModel):
     shift: int
 
 
+class Begin(Start):
+    precise: bool = False
+
+
 class Stop(Start):
     key: str = Field(min_length=32, max_length=32)
 
 
+class Sample(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    east: float
+    north: float
+    accuracy: float
+    sampled: int = Field(gt=0, lt=10**14)
+
+
 class Update(Stop):
+    position: Sample | None = None
     sequence: int = Field(gt=0)
 
 
@@ -102,11 +124,13 @@ def check_window(data, shift):
 
 
 @app.post(PATH + "/start")
-async def start(data: Start, shift=Depends(my_shift), creds=Depends(session_credentials)):
+async def start(data: Begin, shift=Depends(my_shift), creds=Depends(session_credentials)):
     seconds = check_window(data, shift)
     delay = min(seconds, TTL)
     session = decode_token(creds.credentials)["sid"]
-    record = Presence(session, secrets.token_hex(16), monotonic() + delay)
+    if data.precise and not site_projection.calibration:
+        raise HTTPException(403, "Zona kerja belum terverifikasi.")
+    record = Presence(session, secrets.token_hex(16), monotonic() + delay, precise=data.precise)
     with _lock:
         store((shift.id, shift.user_id), record, delay)
     return {"key": record.key, "seconds": seconds}
@@ -124,7 +148,20 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
                 old.deadline <= now or old.sequence >= data.sequence):
             raise HTTPException(409, "Sesi berbagi berakhir.")
         delay = min(seconds, TTL)
-        store(key, Presence(session, data.key, now + delay, data.sequence), delay)
+        point, sampled = None, 0
+        sample = data.position
+        if old.precise != (sample is not None):
+            raise HTTPException(403, "Mode berbagi berbeda.")
+        if sample:
+            sampled = sample.sampled
+            age = time() - sampled / 1000
+            point = site_projection.approved_point(sample.east, sample.north, sample.accuracy)
+            if not point or sampled <= old.sampled or not -1 <= age <= 10:
+                _active.pop(key)
+                raise HTTPException(403, "Sampel tidak memenuhi syarat.")
+            delay = min(delay, TTL - max(0, age))
+        store(key, Presence(session, data.key, now + delay, data.sequence,
+                            old.precise, point, sampled), delay)
     return {"seconds": seconds}
 
 

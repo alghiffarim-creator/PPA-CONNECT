@@ -1,4 +1,5 @@
 import base64
+import time
 from datetime import datetime, timedelta
 import hashlib
 from types import SimpleNamespace
@@ -123,6 +124,44 @@ class RadarTests(unittest.TestCase):
             self.assertEqual(post("stop", dict(initial, key=key)).status_code, 200)
             self.assertEqual(seconds(), 0)
             self.assertEqual(post("inside", dict(payload, sequence=3)).status_code, 409)
+            from app import site_projection as projection
+            begin = dict(initial, precise=True)
+            self.assertEqual(post("start", begin).status_code, 403)
+            self.assertEqual(client.get(path, headers=staff).json()["zones"], [])
+            config = projection.Calibration(
+                ((0, 0, 330, 276), (40, 0, 410, 276), (0, 40, 330, 196)),
+                ((10, 10, 350, 256),),
+                (projection.WorkZone("Jalur uji", 0, 0, 20),))
+            from dataclasses import replace
+            with self.assertRaises(ValueError):
+                replace(config, zones=(projection.WorkZone("Invalid", 0, 0, float("inf")),))
+            with self.assertRaises(ValueError):
+                replace(config, controls=((0, 0, 1, 1), (40, 0, 2, 2), (0, 40, 3, 3)))
+            with self.assertRaises(ValueError):
+                replace(config, validation=(config.controls[0],))
+            with patch.object(projection, "calibration", config):
+                def latest():
+                    return client.get(OVERVIEW, headers=admin).json()["people"][0]
+
+                sample = dict(east=5, north=2, accuracy=4, sampled=int(time.time()*1000))
+                share = post("start", initial).json()["key"]
+                update = dict(payload, key=share, position=sample)
+                self.assertEqual(post("inside", update).status_code, 403)
+                share = post("start", begin).json()["key"]
+                update["key"] = share
+                self.assertEqual(post("inside", update).status_code, 200)
+                point = latest()["position"]
+                self.assertEqual((point["x"], point["y"]), (340, 272))
+                self.assertNotIn("east", point)
+                with patch.object(radius, "monotonic", return_value=radius.monotonic()+46):
+                    self.assertNotIn("position", latest())
+                self.assertEqual(post("stop", dict(initial, key=share)).status_code, 200)
+                self.assertNotIn("position", latest())
+                for change in [{"east":17}, {"accuracy":31}, {"sampled":sample["sampled"]-60000}]:
+                    update["key"] = post("start", begin).json()["key"]
+                    update["position"] = dict(sample, **change)
+                    self.assertEqual(post("inside", update).status_code, 403)
+                    self.assertNotIn("position", latest())
         for at in ["06:59", "12:00", "12:59", "16:50", "17:00"]:
             with clock(at):
                 self.assertEqual(post("start", initial).status_code, 403)

@@ -32,21 +32,70 @@ export function useRadarAccess(user, token, auth) {
 
 const tones = {'Terjadwal': '#4088df', 'Dalam shift': '#1aaf88', 'Istirahat': '#d99825', 'Selesai': '#8191a6'};
 
-function MapPanel({src}) {
+function Portrait({person}) {
+  const [broken, setBroken] = useState('');
+  const initials = person.name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join('');
+  return <span className="radar-portrait" aria-hidden="true">{person.avatar && broken !== person.avatar
+      ? <img alt="" src={person.avatar} onError={() => setBroken(person.avatar)}/>
+      : initials}</span>;
+}
+
+function Marker({person, selected, select}) {
+  const {x, y, zone} = person.position;
+  return <button type="button" className="map-person" aria-pressed={selected}
+    style={{left: x / 660 * 100 + '%', top: y / 668.6 * 100 + '%'}}
+    aria-label={person.name + ', ' + zone} onClick={() => select(person.id)}>
+    <Portrait person={person}/>
+    <b>{person.name.split(' ')[0]}</b>
+  </button>;
+}
+
+function MapPanel({src, people, sent, enabled}) {
   const [zoom, setZoom] = useState(1);
+  const [selected, select] = useState(null);
   const viewport = useRef(null);
+  const [, tick] = useState(0);
+  const hasPoints = people.some(p => p.radius_seconds > 0);
+  useEffect(() => {
+    if (!hasPoints) return;
+    const timer = setInterval(() => tick(n => n + 1), 500);
+    return () => clearInterval(timer);
+  }, [hasPoints]);
+  const elapsed = (performance.now() - sent) / 1000;
+  const active = people.filter(p => p.status === 'Dalam shift' && p.radius_seconds > elapsed);
+  const visible = active.filter(p => enabled && p.position && p.position.age + elapsed < 45);
+  const person = visible.find(p => p.id === selected);
   return <section className="radar-map">
     <header><strong>Denah PPA Tanjung</strong><div>
       <button disabled={zoom === 1} onClick={() => setZoom(zoom - .5)} aria-label="Perkecil">−</button>
       <button disabled={zoom === 3} onClick={() => setZoom(zoom + .5)} aria-label="Perbesar">+</button>
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
     </div></header>
-    <div ref={viewport} className="radar-viewport" tabIndex={0} aria-label="Denah skematik PPA Tanjung">
-      <svg viewBox="0 0 660 668.6" style={{width: zoom * 100 + '%'}} role="img" aria-label="Gudang di atas, gerbang di bawah">
-        <image href={src} x="-84" y="-147" width="1100" height="900"/>
-      </svg>
+    <div className="radius-roster">
+      <strong>Dalam radius 153 m · {active.length}</strong>
+      {!enabled && <p>Posisi GPS belum ditampilkan. Batas zona kerja dan kalibrasi denah masih perlu diverifikasi.</p>}
+      {active.map(p => <details key={p.id}>
+        <summary><Portrait person={p}/>{p.name}</summary>
+        <p>{p.assignment} · {p.start}–{p.end} WITA</p>
+      </details>)}
     </div>
-    <footer><MapPinOff size={16}/> Denah skematik · Koordinat karyawan tetap di HP</footer>
+    <div ref={viewport} className="radar-viewport" tabIndex={0} aria-label="Denah skematik PPA Tanjung">
+      <div className="map-stage" style={{width: zoom * 100 + '%'}}>
+        <svg viewBox="0 0 660 668.6" role="img" aria-label="Gudang di atas, gerbang di bawah">
+          <image href={src} x="-84" y="-147" width="1100" height="900"/>
+        </svg>
+        {visible.map(p => <Marker key={p.id} person={p} selected={p.id === selected} select={select}/>)}
+      </div>
+    </div>
+    <footer aria-live="polite">
+      {person ? <div className="map-detail">
+        <strong>{person.name} · {person.position.zone}</strong>
+        <span>{person.assignment} · {person.start}–{person.end} WITA</span>
+        <span>Ketelitian GPS ±{person.position.accuracy} m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
+        <button onClick={() => select(null)}>Tutup detail</button>
+      </div> : visible.length ? <span>{visible.length} posisi · Ketuk penanda untuk detail</span>
+      : <><MapPinOff size={16}/> Belum ada posisi yang dapat ditampilkan. Status radius saja tidak menampilkan titik.</>}
+    </footer>
   </section>;
 }
 
@@ -150,7 +199,8 @@ export function RadarPage({auth, users}) {
           }}>Batalkan shift</button>}
         </section>)}
       </aside>
-      <MapPanel src={data.map}/>
+      <MapPanel key={data.day} src={data.map} sent={result.sent} enabled={data.position_enabled}
+        people={people.map(p => ({...p, avatar: users.find(u => u.id === p.user_id)?.avatar}))}/>
     </div>
   </div>;
 }

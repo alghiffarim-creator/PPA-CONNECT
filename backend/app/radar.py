@@ -83,7 +83,8 @@ def shift_status(shift, now):
 
 @app.get(BASE + "/overview")
 def overview(day: date | None = None, admin=Depends(site_admin), db: Session = Depends(db_session)):
-    from .radius import remaining
+    from . import site_projection
+    from .radius import current_status
     now = site_now()
     day = day or now.date()
     rows = (db.query(FieldShift, User).join(User, FieldShift.user_id == User.id)
@@ -92,11 +93,12 @@ def overview(day: date | None = None, admin=Depends(site_admin), db: Session = D
     asset = Path(__file__).parent / "assets" / "PPA_Tanjung_Site_Map.svg"
     return {
         "day": day, "today": now.date(), "clock": now.strftime("%H:%M"),
+        "position_enabled": site_projection.calibration is not None,
         "map": "data:image/svg+xml;base64," + base64.b64encode(asset.read_bytes()).decode(),
         "people": [
             {"id": shift.id, "user_id": person.id, "name": person.name,
              "start": shift.start, "end": shift.end, "assignment": shift.assignment,
-             "status": shift_status(shift, now), "radius_seconds": remaining(shift, now, db)}
+             "status": shift_status(shift, now), **current_status(shift, now, db)}
             for shift, person in rows
         ],
     }
