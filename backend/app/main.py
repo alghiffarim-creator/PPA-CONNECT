@@ -1285,6 +1285,7 @@ from . import social
 # Register additive V2.8 productivity routes.
 from . import productivity
 from . import radar
+from . import radius
 
 # Same-origin production SPA (no dev server, no source files, API/WS registered first).
 if cloud.CLOUD:

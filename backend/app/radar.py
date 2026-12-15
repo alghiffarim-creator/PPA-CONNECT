@@ -83,6 +83,7 @@ def shift_status(shift, now):
 
 @app.get(BASE + "/overview")
 def overview(day: date | None = None, admin=Depends(site_admin), db: Session = Depends(db_session)):
+    from .radius import remaining
     now = site_now()
     day = day or now.date()
     rows = (db.query(FieldShift, User).join(User, FieldShift.user_id == User.id)
@@ -95,7 +96,7 @@ def overview(day: date | None = None, admin=Depends(site_admin), db: Session = D
         "people": [
             {"id": shift.id, "user_id": person.id, "name": person.name,
              "start": shift.start, "end": shift.end, "assignment": shift.assignment,
-             "status": shift_status(shift, now)}
+             "status": shift_status(shift, now), "radius_seconds": remaining(shift, now, db)}
             for shift, person in rows
         ],
     }
@@ -136,6 +137,8 @@ def cancel_shift(shift_id: int, admin=Depends(site_admin), db: Session = Depends
     if shift_status(shift, site_now()) == "Selesai":
         raise HTTPException(409, "Shift sudah selesai.")
     audit(db, admin.id, "field_shift_cancel", f"{SITE}/{shift_id}/{shift.user_id}/{shift.day}")
+    from .radius import clear_shift
+    clear_shift(shift)
     db.delete(shift)
     db.commit()
     return {"cancelled": True}

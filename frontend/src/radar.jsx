@@ -13,8 +13,9 @@ function useRadarRead(path, auth, scope, refresh = 0) {
   useEffect(() => {
     if (!scope) return;
     const controller = new AbortController();
+    const sent = performance.now();
     reader.current(path, {signal: controller.signal}).then(data => {
-      if (!controller.signal.aborted) setResult({scope, data});
+      if (!controller.signal.aborted) setResult({scope, data, sent});
     }).catch(error => {
       if (!controller.signal.aborted) setResult({scope, error: error.message});
     });
@@ -45,7 +46,7 @@ function MapPanel({src}) {
         <image href={src} x="-84" y="-147" width="1100" height="900"/>
       </svg>
     </div>
-    <footer><MapPinOff size={16}/> GPS nonaktif · Denah menunggu kalibrasi</footer>
+    <footer><MapPinOff size={16}/> Denah skematik · Koordinat karyawan tetap di HP</footer>
   </section>;
 }
 
@@ -67,6 +68,18 @@ function ShiftForm({users, day, busy, submit, close}) {
   </form>;
 }
 
+function RadiusStatus({person, sent}) {
+  const [now, setNow] = useState(() => performance.now());
+  useEffect(() => {
+    if (!person.radius_seconds) return;
+    const timer = setInterval(() => setNow(performance.now()), 500);
+    return () => clearInterval(timer);
+  }, [person.radius_seconds]);
+  if (person.status !== 'Dalam shift') return null;
+  const fresh = person.radius_seconds > 0 && Math.max(now, performance.now()) < sent + person.radius_seconds * 1000;
+  return <p className={fresh ? 'radius-valid' : ''}>{fresh ? 'HP melaporkan dalam radius 153 m' : 'Status radius belum tersedia'}</p>;
+}
+
 export function RadarPage({auth, users}) {
   const [day, setDay] = useState('');
   const [refresh, setRefresh] = useState(0);
@@ -79,7 +92,7 @@ export function RadarPage({auth, users}) {
   const path = endpoint + '/overview' + (day ? '?day=' + day : '');
   const result = useRadarRead(path, auth, path, refresh);
   useEffect(() => {
-    const timer = setInterval(() => {if (!document.hidden) reload();}, 30000);
+    const timer = setInterval(() => {if (!document.hidden) reload();}, 15000);
     window.addEventListener('focus', reload);
     return () => {clearInterval(timer); window.removeEventListener('focus', reload);};
   }, []);
@@ -131,6 +144,7 @@ export function RadarPage({auth, users}) {
           <strong>{p.name}</strong>
           <small style={{borderLeftColor: tones[p.status]}}>{p.status} · {p.start}–{p.end} WITA</small>
           <p>{p.assignment}</p>
+          <RadiusStatus person={p} sent={result.sent}/>
           {p.status !== 'Selesai' && !editing && <button className="secondary" disabled={busy} onClick={() => {
             if (window.confirm('Batalkan shift ' + p.name + ' tanggal ' + data.day + ' pukul ' + p.start + '?')) save(null, p.id);
           }}>Batalkan shift</button>}

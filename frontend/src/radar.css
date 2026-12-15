@@ -29,3 +29,8 @@
 .radar-form div,.radar-map footer,.radar-board>header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .radar-board [role=alert]{color:var(--danger,#db5252)}
 .radar-board>header button{display:flex;color:var(--accent);padding:8px}
+.radius-share{display:flex;align-items:center;flex-wrap:wrap;gap:14px;border:1px solid var(--line);border-radius:16px;margin-bottom:18px;padding:16px;background:var(--panel)}
+.radius-share div{flex:1 1 340px}
+.radius-share strong{display:flex;gap:6px;align-items:center;font-size:14px}
+.radius-share p{font-size:13px;line-height:1.5;color:var(--muted);margin:6px 0}
+.radius-share strong[role=status],.radar-layout aside p.radius-valid{color:var(--accent);font-weight:600}

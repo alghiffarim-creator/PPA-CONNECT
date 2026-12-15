@@ -74,6 +74,7 @@ class RadarTests(unittest.TestCase):
                 created = client.post(shifts, headers=admin, json=entry)
                 self.assertEqual(created.status_code, 201, created.text)
                 self.assertEqual(client.post(shifts, headers=admin, json=entry).status_code, 409)
+                self.check_radius(client, admin, staff, created.json()["id"], day)
                 target = shifts + "/" + str(created.json()["id"])
                 self.assertEqual(client.delete(target, headers=staff).status_code, 403)
                 for clock, expected in [("06:59","Terjadwal"), ("07:00","Dalam shift"), ("12:00","Istirahat"),
@@ -89,3 +90,47 @@ class RadarTests(unittest.TestCase):
                             self.assertEqual(client.delete(target, headers=admin).status_code, 409)
                 self.assertEqual(client.delete(target, headers=admin).status_code, 200)
                 self.assertEqual(client.get(OVERVIEW, params={"day":day}, headers=admin).json()["people"], [])
+
+    def check_radius(self, client, admin, staff, shift, day):
+        from app import radar, radius
+        path = radius.PATH
+        self.assertEqual(client.get(path).status_code, 401)
+        initial = {"shift": shift}
+
+        def clock(at):
+            return patch.object(radar, "site_now", return_value=datetime.fromisoformat(day+"T"+at+"+08:00"))
+
+        def post(action, body, headers=staff):
+            return client.post(path + "/" + action, headers=headers, json=body)
+
+        def seconds():
+            return client.get(OVERVIEW, headers=admin).json()["people"][0]["radius_seconds"]
+
+        with clock("11:00"):
+            self.assertEqual(client.get(path, headers=staff).json()["shift"], shift)
+            self.assertEqual(post("start", initial, admin).status_code, 403)
+            self.assertEqual(post("start", {"shift": shift+1}).status_code, 403)
+            key = post("start", initial).json()["key"]
+            payload = dict(initial, key=key, sequence=1)
+            self.assertEqual(seconds(), 0)
+            self.assertEqual(post("inside", dict(payload, latitude=0)).status_code, 422)
+            self.assertEqual(post("inside", payload).status_code, 200)
+            self.assertEqual(post("inside", payload).status_code, 409)
+            self.assertTrue(0 < seconds() <= 45)
+            with patch.object(radius, "monotonic", return_value=radius.monotonic()+46):
+                self.assertEqual(seconds(), 0)
+                self.assertEqual(post("inside", dict(payload, sequence=2)).status_code, 409)
+            self.assertEqual(post("stop", dict(initial, key=key)).status_code, 200)
+            self.assertEqual(seconds(), 0)
+            self.assertEqual(post("inside", dict(payload, sequence=3)).status_code, 409)
+        for at in ["06:59", "12:00", "12:59", "16:50", "17:00"]:
+            with clock(at):
+                self.assertEqual(post("start", initial).status_code, 403)
+                self.assertEqual(post("inside", payload).status_code, 403)
+        for at in ["11:59:50", "16:49:50"]:
+            with clock(at):
+                session = post("start", initial).json()
+                self.assertEqual(session["seconds"], 10)
+                self.assertEqual(post("inside", dict(payload, key=session["key"])).status_code, 200)
+                self.assertTrue(0 < seconds() <= 10)
+                post("stop", dict(initial, key=session["key"]))

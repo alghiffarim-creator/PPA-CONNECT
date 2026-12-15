@@ -121,7 +121,7 @@ class GuardMiddleware:
                 h['X-Content-Type-Options'] = 'nosniff'
                 h['X-Frame-Options'] = 'DENY'
                 h['Referrer-Policy'] = 'no-referrer'
-                h['Permissions-Policy'] = 'camera=(self), microphone=(self), geolocation=()'
+                h['Permissions-Policy'] = 'camera=(self), microphone=(self), geolocation=(self)'
                 if path.startswith('/api/'):
                     h['Cache-Control'] = 'private, no-store'
             await send(message)
