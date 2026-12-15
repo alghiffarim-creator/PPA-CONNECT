@@ -1,4 +1,6 @@
 import base64
+import hashlib
+from types import SimpleNamespace
 import os
 import unittest
 from unittest.mock import patch
@@ -12,6 +14,19 @@ DEMO = "/api/admin/field/ppa-tanjung/demo"
 
 
 class RadarTests(unittest.TestCase):
+    def test_configured_demo_admin(self):
+        from app import radar
+        digest = hashlib.sha256(b"site-admin@example.test").hexdigest()
+        account = SimpleNamespace(role="admin", id=2, email=" Site-Admin@example.test ")
+        with patch.dict(os.environ), patch.object(radar, "DEMO_ADMIN_EMAIL_HASH", digest):
+            os.environ.pop("PPA_TANJUNG_RADAR_ADMIN_IDS", None)
+            self.assertTrue(radar.has_access(account))
+            account.role = "staff"
+            self.assertFalse(radar.has_access(account))
+            account.role = "admin"
+            os.environ["PPA_TANJUNG_RADAR_ADMIN_IDS"] = ""
+            self.assertFalse(radar.has_access(account))
+
     def test_site_authorization_and_demo_map(self):
         with TestClient(app) as client:
             self.assertEqual(client.get(DEMO).status_code, 401)

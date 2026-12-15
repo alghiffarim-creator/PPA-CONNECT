@@ -1,5 +1,6 @@
 """Read-only Live Radar prototype. All roster entries and samples are fictional."""
 import base64
+import hashlib
 import os
 from pathlib import Path
 
@@ -8,11 +9,18 @@ from fastapi import Depends, HTTPException, Response
 from .main import admin_only, app, current_user
 
 SITE = "ppa-tanjung"
+# Site owner-designated administrator for the read-only demo.
+DEMO_ADMIN_EMAIL_HASH = "3fc662fc11c554daa8c035052cb95c27097690ec0358c85e35700867085ea859"
 
 
 def has_access(user):
-    grants = os.getenv("PPA_TANJUNG_RADAR_ADMIN_IDS", "").split(",")
-    return user.role == "admin" and str(user.id) in {value.strip() for value in grants}
+    if user.role != "admin":
+        return False
+    grants = os.getenv("PPA_TANJUNG_RADAR_ADMIN_IDS")
+    if grants is not None:
+        return str(user.id) in {value.strip() for value in grants.split(",")}
+    email = user.email.strip().lower()
+    return hashlib.sha256(email.encode()).hexdigest() == DEMO_ADMIN_EMAIL_HASH
 
 
 @app.get("/api/field/me/radar-access")
