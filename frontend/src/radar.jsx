@@ -1,11 +1,12 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {CalendarPlus, RefreshCw, MapPinOff} from 'lucide-react';
 import './radar.css';
 
 const site = 'ppa-tanjung';
-const endpoint = '/api/admin/field/' + site + '/demo';
+const endpoint = '/api/admin/field/' + site;
 
 // App refreshes its session helper on render. Only restart a read when its scope changes.
-function useRadarRead(path, auth, scope) {
+function useRadarRead(path, auth, scope, refresh = 0) {
   const reader = useRef(auth);
   reader.current = auth;
   const [result, setResult] = useState(null);
@@ -18,7 +19,7 @@ function useRadarRead(path, auth, scope) {
       if (!controller.signal.aborted) setResult({scope, error: error.message});
     });
     return () => controller.abort();
-  }, [scope, path]);
+  }, [scope, path, refresh]);
   return scope && result?.scope === scope ? result : null;
 }
 
@@ -28,81 +29,114 @@ export function useRadarAccess(user, token, auth) {
   return Boolean(result?.data?.sites?.includes(site));
 }
 
-const tones = {'Aktif': '#15744c', 'Perlu verifikasi': '#936200', 'GPS tidak pasti': '#53657b'};
-const initials = name => name.split(' ').map(word => word[0]).join('');
-function MapPanel({data, people, selected, select}) {
+const tones = {'Terjadwal': '#4088df', 'Dalam shift': '#1aaf88', 'Istirahat': '#d99825', 'Selesai': '#8191a6'};
+
+function MapPanel({src}) {
   const [zoom, setZoom] = useState(1);
   const viewport = useRef(null);
-  function resize(level) {
-    setZoom(Math.min(3, Math.max(1, level)));
-    if (level <= 1) viewport.current?.scrollTo(0, 0);
-  }
   return <section className="radar-map">
     <header><strong>Denah PPA Tanjung</strong><div>
-      <button disabled={zoom === 1} onClick={() => resize(zoom - .5)} aria-label="Perkecil">−</button>
-      <button disabled={zoom === 3} onClick={() => resize(zoom + .5)} aria-label="Perbesar">+</button>
-      <button onClick={() => resize(1)}>Reset</button>
+      <button disabled={zoom === 1} onClick={() => setZoom(zoom - .5)} aria-label="Perkecil">−</button>
+      <button disabled={zoom === 3} onClick={() => setZoom(zoom + .5)} aria-label="Perbesar">+</button>
+      <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
     </div></header>
-    <div ref={viewport} className="radar-viewport" tabIndex={0} aria-label="Denah yang dapat digeser saat diperbesar">
-      <svg viewBox="0 0 660 668.6" style={{width: zoom * 100 + '%'}} aria-label="Posisi simulasi">
-        <image href={data.map} x="-84" y="-147" width="1100" height="900"/>
-        {people.filter(person => person.point).map(person =>
-          <g key={person.id} transform={'translate(' + person.point.join(' ') + ')'}
-            role="button" tabIndex={0} aria-label={person.name + ', ' + person.status}
-            aria-pressed={selected?.id === person.id} onClick={() => select(person.id)}
-            onKeyDown={e => {if (['Enter', ' '].includes(e.key)) {e.preventDefault(); select(person.id);}}}>
-            <title>{person.name} · {person.status} · {person.sample}</title>
-            <circle r={selected?.id === person.id ? 19 : 16} fill={tones[person.status]} stroke="white" strokeWidth="3"/>
-            <text textAnchor="middle" y="5" fill="white" fontSize="14" fontWeight="700">{initials(person.name)}</text>
-          </g>)}
+    <div ref={viewport} className="radar-viewport" tabIndex={0} aria-label="Denah skematik PPA Tanjung">
+      <svg viewBox="0 0 660 668.6" style={{width: zoom * 100 + '%'}} role="img" aria-label="Gudang di atas, gerbang di bawah">
+        <image href={src} x="-84" y="-147" width="1100" height="900"/>
       </svg>
     </div>
-    <footer><div className="radar-legend" aria-label="Legenda status">
-      {Object.entries(tones).map(([label, color]) => <span key={label}><i style={{background: color}}/>{label}</span>)}
-    </div>Belakang / gudang di atas · Depan / gerbang di bawah<br/>Luas acuan ±4.412,6 m² · Denah skematik</footer>
+    <footer><MapPinOff size={16}/> GPS nonaktif · Denah menunggu kalibrasi</footer>
   </section>;
 }
 
-export function RadarPage({auth}) {
-  const [attempt, retry] = useState(1);
-  const result = useRadarRead(endpoint, auth, attempt);
+function ShiftForm({users, day, busy, submit, close}) {
+  return <form className="radar-form" onSubmit={e => {
+    e.preventDefault();
+    const values = Object.fromEntries(new FormData(e.currentTarget));
+    submit({day, ...values, user_id: Number(values.user_id)});
+  }}>
+    <label>Karyawan<select name="user_id" required defaultValue="">
+      <option value="" disabled>Pilih akun aktif</option>
+      {users.filter(u => u.active).map(u => <option value={u.id} key={u.id}>{u.name} · {u.department} (#{u.id})</option>)}
+    </select></label>
+    <label>Mulai<input required type="time" name="start" max="16:49"/></label>
+    <label>Selesai<input required type="time" name="end" defaultValue="16:50" max="16:50"/></label>
+    <label>Tugas lapangan<input required name="assignment" maxLength={120} placeholder="Contoh: Inspeksi gudang"/></label>
+    <div><button type="button" className="secondary" disabled={busy} onClick={close}>Batal</button>
+      <button className="primary" disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan shift'}</button></div>
+  </form>;
+}
+
+export function RadarPage({auth, users}) {
+  const [day, setDay] = useState('');
+  const [refresh, setRefresh] = useState(0);
   const [query, search] = useState('');
-  const [shift, setShift] = useState('');
   const [status, setStatus] = useState('');
-  const [id, select] = useState(null);
-  if (result?.error) return <div role="alert">{result.error} <button onClick={() => retry(attempt + 1)}>Coba lagi</button></div>;
-  if (!result?.data) return <p role="status">Memuat denah…</p>;
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const reload = () => setRefresh(n => n + 1);
+  const path = endpoint + '/overview' + (day ? '?day=' + day : '');
+  const result = useRadarRead(path, auth, path, refresh);
+  useEffect(() => {
+    const timer = setInterval(() => {if (!document.hidden) reload();}, 30000);
+    window.addEventListener('focus', reload);
+    return () => {clearInterval(timer); window.removeEventListener('focus', reload);};
+  }, []);
+  async function save(values, cancelId) {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      if (cancelId) await auth(endpoint + '/shifts/' + cancelId, {method: 'DELETE'});
+      else await auth(endpoint + '/shifts', {method: 'POST', body: JSON.stringify(values)});
+      setEditing(false);
+      search('');
+      setStatus('');
+      reload();
+    } catch (err) {setError(err.message);}
+    finally {setBusy(false);}
+  }
+  if (result?.error) return <div role="alert">{result.error} <button onClick={reload}>Coba lagi</button></div>;
+  if (!result?.data) return <p role="status">Memuat jadwal…</p>;
   const data = result.data;
   const people = data.people.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase())
-    && (!shift || p.shift === shift) && (!status || p.status === status));
-  const person = people.find(p => p.id === id) || people[0];
+    && (!status || p.status === status));
   return <div className="radar-board">
-    <header><b>DEMO</b> PPA Tanjung · Snapshot simulasi {data.snapshot}</header>
-    <div className="radar-kpis">
-      <span><strong>{data.people.length}</strong>Karyawan simulasi</span>
-      <span><strong>{data.people.filter(p => p.point).length}</strong>Posisi valid</span>
-      <span><strong>{data.people.filter(p => p.status === 'Perlu verifikasi').length}</strong>Perlu verifikasi</span>
-    </div>
+    <header><b>PPA Tanjung</b> Jadwal lapangan · Diperbarui {data.clock} WITA
+      <button onClick={reload} aria-label="Perbarui jadwal"><RefreshCw size={16}/></button></header>
     <div className="radar-filters">
+      <label>Tanggal shift<input type="date" value={data.day} disabled={busy || editing}
+        onChange={e => {setDay(e.target.value); setError('');}}/></label>
       <label>Cari nama<input value={query} onChange={e => search(e.target.value)}/></label>
-      <label>Shift<select aria-label="Shift" value={shift} onChange={e => setShift(e.target.value)}><option value="">Semua shift</option>
-        {['Pagi','Siang'].map(s => <option key={s}>{s}</option>)}</select></label>
-      <label>Status<select aria-label="Status" value={status} onChange={e => setStatus(e.target.value)}><option value="">Semua status</option>
+      <label>Status<select aria-label="Status" value={status} onChange={e => setStatus(e.target.value)}>
+        <option value="">Semua status</option>
         {Object.keys(tones).map(s => <option key={s}>{s}</option>)}</select></label>
     </div>
-    <div className="radar-layout">
-      <MapPanel data={data} people={people} selected={person} select={select}/>
-      <aside><h3>Karyawan lapangan</h3>{people.map(p =>
-        <button key={p.id} aria-pressed={person?.id === p.id} onClick={() => select(p.id)}>
-          <strong>{p.name}</strong><small style={{borderLeftColor: tones[p.status]}}>{p.status}</small>
-        </button>)}
-        {person ? <section aria-live="polite"><h3>{person.name}</h3>
-          <p>{person.zone || 'Posisi belum dapat dipastikan'} · Shift {person.shift}</p>
-          <p>Sampel {person.sample} WITA{person.accuracy && ' · Akurasi ±' + person.accuracy + ' m'}</p>
-          {person.status === 'Perlu verifikasi' && <p>Posisi relatif tetap selama 20 menit. Menunggu konfirmasi tugas.</p>}
-        </section> : <p role="status">Tidak ada hasil untuk filter ini.</p>}
-      </aside>
+    <div className="radar-kpis">
+      <span><strong>{data.people.length}</strong>Total shift</span>
+      {['Dalam shift','Istirahat'].map(s => <span key={s}><strong>{data.people.filter(p => p.status === s).length}</strong>{s}</span>)}
     </div>
-    <footer>Radius acuan 153,08 m dari Spotlight · Istirahat 12.00–13.00 · Selesai 16.50 WITA</footer>
+    <div className="radar-layout">
+      <aside><h3>Penugasan lapangan</h3>
+        <p>Istirahat 12.00–13.00 · Selesai maksimal 16.50 WITA</p>
+        {editing ? <ShiftForm day={data.day} users={users} submit={save} busy={busy}
+          close={() => {setEditing(false); setError('');}}/> :
+          <button className="primary" disabled={busy || data.day < data.today}
+            onClick={() => {setDay(data.day); setEditing(true); setError('');}}>
+            <CalendarPlus size={17}/> Tambah shift</button>}
+        {error && <p role="alert">{error}</p>}
+        {!people.length && <p role="status">{data.people.length ? 'Tidak ada hasil untuk filter ini.' : 'Belum ada penugasan pada tanggal ini.'}</p>}
+        {people.map(p => <section key={p.id}>
+          <strong>{p.name}</strong>
+          <small style={{borderLeftColor: tones[p.status]}}>{p.status} · {p.start}–{p.end} WITA</small>
+          <p>{p.assignment}</p>
+          {p.status !== 'Selesai' && !editing && <button className="secondary" disabled={busy} onClick={() => {
+            if (window.confirm('Batalkan shift ' + p.name + ' tanggal ' + data.day + ' pukul ' + p.start + '?')) save(null, p.id);
+          }}>Batalkan shift</button>}
+        </section>)}
+      </aside>
+      <MapPanel src={data.map}/>
+    </div>
   </div>;
 }

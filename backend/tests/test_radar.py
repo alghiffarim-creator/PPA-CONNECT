@@ -1,4 +1,5 @@
 import base64
+from datetime import datetime, timedelta
 import hashlib
 from types import SimpleNamespace
 import os
@@ -10,15 +11,15 @@ from fastapi.testclient import TestClient
 from test_messaging import app
 
 ACCESS = "/api/field/me/radar-access"
-DEMO = "/api/admin/field/ppa-tanjung/demo"
+OVERVIEW = "/api/admin/field/ppa-tanjung/overview"
 
 
 class RadarTests(unittest.TestCase):
-    def test_configured_demo_admin(self):
+    def test_configured_site_admin(self):
         from app import radar
         digest = hashlib.sha256(b"site-admin@example.test").hexdigest()
         account = SimpleNamespace(role="admin", id=2, email=" Site-Admin@example.test ")
-        with patch.dict(os.environ), patch.object(radar, "DEMO_ADMIN_EMAIL_HASH", digest):
+        with patch.dict(os.environ), patch.object(radar, "RADAR_ADMIN_EMAIL_HASH", digest):
             os.environ.pop("PPA_TANJUNG_RADAR_ADMIN_IDS", None)
             self.assertTrue(radar.has_access(account))
             account.role = "staff"
@@ -27,9 +28,9 @@ class RadarTests(unittest.TestCase):
             os.environ["PPA_TANJUNG_RADAR_ADMIN_IDS"] = ""
             self.assertFalse(radar.has_access(account))
 
-    def test_site_authorization_and_demo_map(self):
+    def test_site_authorization_and_site_map(self):
         with TestClient(app) as client:
-            self.assertEqual(client.get(DEMO).status_code, 401)
+            self.assertEqual(client.get(OVERVIEW).status_code, 401)
             self.assertEqual(client.get(ACCESS).status_code, 401)
 
             def login(email, password):
@@ -40,7 +41,7 @@ class RadarTests(unittest.TestCase):
 
             uid, admin = login("admin@ppa.local", "TestOnlyAdmin123!")
             with patch.dict(os.environ, PPA_TANJUNG_RADAR_ADMIN_IDS=""):
-                self.assertEqual(client.get(DEMO, headers=admin).status_code, 403)
+                self.assertEqual(client.get(OVERVIEW, headers=admin).status_code, 403)
                 self.assertEqual(client.get(ACCESS, headers=admin).json()["sites"], [])
             email, password = "radar-test@ppa.local", "DemoOnlyTest123!"
             result = client.post("/api/admin/users", headers=admin, json={
@@ -48,17 +49,43 @@ class RadarTests(unittest.TestCase):
             self.assertEqual(result.status_code, 200)
             staff_id, staff = login(email, password)
             with patch.dict(os.environ, PPA_TANJUNG_RADAR_ADMIN_IDS=f"{uid}, {staff_id}"):
-                self.assertEqual(client.get(DEMO, headers=staff).status_code, 403)
+                self.assertEqual(client.get(OVERVIEW, headers=staff).status_code, 403)
                 self.assertEqual(client.get(ACCESS, headers=staff).json()["sites"], [])
                 self.assertEqual(client.get(ACCESS, headers=admin).json()["sites"], ["ppa-tanjung"])
-                self.assertEqual(client.get(DEMO.replace("ppa-tanjung", "other"), headers=admin).status_code, 403)
-                response = client.get(DEMO, headers=admin)
+                self.assertEqual(client.get(OVERVIEW.replace("ppa-tanjung", "other"), headers=admin).status_code, 403)
+                response = client.get(OVERVIEW, headers=admin)
                 self.assertEqual(response.status_code, 200)
                 self.assertIn("no-store", response.headers["Cache-Control"])
                 data = response.json()
-                self.assertEqual(data["mode"], "DEMO")
+                self.assertEqual(data["people"], [])
                 svg = ElementTree.fromstring(base64.b64decode(data["map"].split(",")[1]))
                 ids = {element.get("id") for element in svg.iter()}
                 for row, count in [("rear", 4), ("front", 5)]:
                     self.assertTrue(all(f"mess-{row}-{i}" in ids for i in range(1, count+1)))
-                self.assertTrue(all("Demo" in person["name"] for person in data["people"]))
+                from app import radar
+                shifts = OVERVIEW.replace("overview", "shifts")
+                tomorrow = datetime.now(radar.WITA).date() + timedelta(days=1)
+                day = tomorrow.isoformat()
+                entry = dict(day=day, user_id=staff_id, start="07:00", end="16:50", assignment="Inspeksi")
+                self.assertEqual(client.post(shifts, headers=staff, json=entry).status_code, 403)
+                self.assertEqual(client.post(shifts.replace("ppa-tanjung", "other"), headers=admin, json=entry).status_code, 403)
+                for invalid in [{"end":"16:51"}, {"start":"12:00","end":"13:00"}, {"assignment":"  "}]:
+                    self.assertEqual(client.post(shifts, headers=admin, json={**entry, **invalid}).status_code, 400)
+                created = client.post(shifts, headers=admin, json=entry)
+                self.assertEqual(created.status_code, 201, created.text)
+                self.assertEqual(client.post(shifts, headers=admin, json=entry).status_code, 409)
+                target = shifts + "/" + str(created.json()["id"])
+                self.assertEqual(client.delete(target, headers=staff).status_code, 403)
+                for clock, expected in [("06:59","Terjadwal"), ("07:00","Dalam shift"), ("12:00","Istirahat"),
+                                        ("13:00","Dalam shift"), ("16:50","Selesai")]:
+                    moment = datetime.fromisoformat(day+"T"+clock+"+08:00")
+                    with patch.object(radar, "site_now", return_value=moment):
+                        rows = client.get(OVERVIEW, headers=admin).json()["people"]
+                        self.assertEqual(len(rows), 1)
+                        self.assertEqual(rows[0]["status"], expected)
+                        self.assertEqual(rows[0]["user_id"], staff_id)
+                        self.assertNotIn("point", rows[0])
+                        if expected == "Selesai":
+                            self.assertEqual(client.delete(target, headers=admin).status_code, 409)
+                self.assertEqual(client.delete(target, headers=admin).status_code, 200)
+                self.assertEqual(client.get(OVERVIEW, params={"day":day}, headers=admin).json()["people"], [])
