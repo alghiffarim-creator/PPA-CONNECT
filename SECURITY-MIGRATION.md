@@ -1,4 +1,4 @@
-# PPA CONNECT — rencana migrasi keamanan lokal
+# PPA CONNECT — migrasi keamanan
 
 Dasar c21898e. Perubahan di worktree security-upgrade, terpisah dari radar-geografis.
 Bundle Git pra-perubahan sudah diverifikasi. Bundle tidak berisi data produksi.
@@ -21,7 +21,7 @@ Bundle Git pra-perubahan sudah diverifikasi. Bundle tidak berisi data produksi.
 
 ## Kanal uji dan risiko
 
-Hanya dengan PPA_SEALED_CHAT=1 pada server uji terisolasi. Tanpa flag, API menolak akses. Gembok terbuka menjelaskan status chat biasa. Panel terpisah tidak memindahkan atau meneruskan isi ke chat biasa. Pilot mendukung teks pribadi dan grup bernama, satu lampiran per pesan dan satu perangkat aktif per akun. Chat umum, polling, edit, forward, balasan, perekam suara, panggilan, riwayat lama dan file perusahaan tetap pada sistem asli. Tidak ada indikator E2EE global.
+Kanal tersedia bila PPA_SEALED_CHAT=1. Image produksi mengaktifkannya secara default. Operator dapat menimpanya dengan PPA_SEALED_CHAT=0 lalu menerapkan ulang layanan aplikasi. Tanpa flag, API menolak akses. Gembok terbuka menjelaskan status chat biasa. Panel terpisah tidak memindahkan atau meneruskan isi ke chat biasa. Pilot mendukung teks pribadi dan grup bernama, satu lampiran per pesan dan satu perangkat aktif per akun. Chat umum, polling, edit, forward, balasan, perekam suara, panggilan, riwayat lama dan file perusahaan tetap pada sistem asli. Tidak ada indikator E2EE global.
 
 - @matrix-org/matrix-sdk-crypto-wasm 19.3.0, Apache-2.0, terkunci di package-lock dengan integritas npm, lisensi disalin ke public. Vite memuat WASM secara dinamis. Web Crypto AES-256-GCM menggunakan kunci acak baru per lampiran, IV acak 96 bit, pengenal pesan sebagai AAD. Nama dan kunci file hanya di dalam Megolm. Biaya tag 16 byte termasuk dalam batas storage 10 MiB. Perangkat memerlukan secure context, IndexedDB, Web Locks dan WASM. Tidak ada homeserver pihak ketiga.
 - SDK Matrix menangani Olm, Megolm dan penyimpanan kunci lokal dengan frasa terpisah. Perangkat menyimpan data di origin browser. Cocokkan seluruh sidik jari Ed25519 secara terpisah sebelum percaya. Periksa ulang saat identitas berubah. Penggantian memerlukan password dan 2FA bila aktif. Pemulihan akun menggunakan prosedur PPA yang ada. Kehilangan penyimpanan atau frasa tidak dapat dipulihkan oleh admin. Belum ada transfer riwayat atau escrow kunci. Jangan menggunakan frasa yang sama dengan password akun.
@@ -40,7 +40,7 @@ Jalankan dari root pada lingkungan lokal terpisah tanpa rahasia produksi.
 PYTHON="$(command -v python)" bash frontend/tests/run.sh
 ```
 
-Pengujian browser membuat SQLite temporer dan API loopback di port 3812. Jangan ekspos port uji. Empat konteks Chromium menguji penolakan sebelum verifikasi, DM, grup, pembukaan ulang, pemisahan akun, rotasi sesi, ciphertext yang disalin ke akun asing, autentikasi lampiran dan pencabutan anggota. Data uji tidak masuk build produksi. Bundle sumber Git berhasil diklon ulang dan lolos git fsck di c21898e. Snapshot dan uji pemulihan database layanan masih tertunda.
+Pengujian browser membuat SQLite temporer dan API loopback di port 3812. Jangan ekspos port uji. Empat konteks Chromium menguji penolakan sebelum verifikasi, DM, grup, pembukaan ulang, pemisahan akun, rotasi sesi, ciphertext yang disalin ke akun asing, autentikasi lampiran dan pencabutan anggota. Data uji tidak masuk build produksi. Bundle sumber Git berhasil diklon ulang dan lolos git fsck di c21898e. Operator berhasil memulihkan arsip produksi terenkripsi ke PostgreSQL 18.7 lokal dan melaporkan 2 akun, 8 pesan serta 0 lampiran.
 
 ## Backup PostgreSQL tanpa API berbayar
 

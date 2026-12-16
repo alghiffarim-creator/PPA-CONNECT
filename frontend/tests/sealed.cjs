@@ -68,6 +68,30 @@ const {chromium}=require('playwright'), assert=require('node:assert/strict')
  await pp[1].evaluate(()=>api('/api/groups/1/members',{method:'PUT',body:JSON.stringify({name:'Test',member_ids:[2]})}))
  await assert.rejects(pp[3].evaluate(()=>api('/api/sealed/history?room=g1')))
  await assert.rejects(pp[3].evaluate(()=>channel.send('SENSITIVE')))
+ const replacement = await b.newPage({serviceWorkers:'block'})
+ await replacement.goto('http://127.0.0.1:3812/test/tests/probe.html')
+ const session=await pp[2].evaluate(async()=>(await (await fetch('/test-token-2')).json()).access_token)
+ await replacement.evaluate(token=>{
+   const password='TestOnlyStaff123!'
+   async function auth(path,opts={}) {
+     const r=await fetch(path,{...opts,headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'}})
+     if(!r.ok) throw Error('HTTP '+r.status)
+     return r.json()
+   }
+   window.enroll=(replace,credential=password)=>openChannel({auth,id:2,room:'d1_2',members:[1,2],
+     password:credential,otp:'',passphrase:'replacement test passphrase',replace})
+ },session)
+ await assert.rejects(replacement.evaluate(()=>enroll(false)),/Perangkat lain terdaftar/)
+ await assert.rejects(replacement.evaluate(()=>enroll(true,'invalid-password')),/HTTP 40[013]/)
+ await replacement.evaluate(async()=>{window.channel=await enroll(true);await channel.verify(1)})
+ assert.ok(await replacement.evaluate(async()=>(await channel.read()).every(row=>!row.body)))
+ await assert.rejects(pp[2].evaluate(()=>channel.send('SENSITIVE')),/Perangkat tidak lagi terdaftar/)
+ await assert.rejects(pp[1].evaluate(()=>channel.send('SENSITIVE')),/Daftar perangkat berubah/)
+ await pp[1].evaluate(async()=>{channel.close();await start('d1_2',[1,2])})
+ await assert.rejects(pp[1].evaluate(()=>channel.send('SENSITIVE')),/Verifikasi semua perangkat/)
+ await pp[1].evaluate(async()=>{await verify();await channel.send('SENSITIVE4')})
+ assert.ok(await replacement.evaluate(async()=>(await channel.read()).some(row=>row.body==='SENSITIVE4')))
+ console.log('PASS device replacement, old device rejection and renewed trust')
  console.log('PASS rotation, ciphertext isolation, altered file, reopen, removal')
  console.log('PASS DM, group, attachment, isolation')
  }finally{await b.close()}

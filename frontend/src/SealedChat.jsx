@@ -25,7 +25,7 @@ function Panel({auth,user,users,room,members,title,close}) {
     dialog.current.showModal();
     let live=true;
     if(room) auth('/api/sealed/directory?room='+room).then(()=>{if(live)setAvailable(true);})
-      .catch(()=>{if(live)setError('Kanal percobaan tidak tersedia untuk percakapan ini.');});
+      .catch(()=>{if(live)setError('Kanal terenkripsi tidak tersedia untuk percakapan ini.');});
     return ()=>{live=false;release.current?.();};
   },[]);
   async function task(fn) {
@@ -91,8 +91,8 @@ function Panel({auth,user,users,room,members,title,close}) {
     <header><strong>{title}</strong><button className="secondary" onClick={close}>Tutup</button></header>
     <p>Chat biasa dan riwayat lama belum terenkripsi ujung ke ujung. Server dapat membaca isinya.</p>
     {available && <>
-      <h3>Kanal terpisah · Uji terbatas</h3>
-      <p>Hanya pesan dari panel ini yang diproses dengan Olm/Megolm. Integrasi masih dalam pengujian. Gunakan data uji.</p>
+      <h3>Kanal terenkripsi</h3>
+      <p>Pesan dan lampiran yang dikirim dari panel ini dienkripsi di perangkat. Verifikasi perangkat setiap peserta sebelum mengirim.</p>
       {!roster ? <form onSubmit={unlock} autoComplete="off">
         <label>Frasa kunci lokal (minimal 16 karakter)<input name="passphrase" type="password" required minLength={16} autoComplete="new-password"/></label>
         <p>Simpan frasa secara aman. Kehilangan frasa atau data browser dapat menghilangkan akses riwayat. Reset akun tidak memulihkan kunci.</p>
@@ -119,10 +119,10 @@ function Panel({auth,user,users,room,members,title,close}) {
               {r.file && <button className="secondary" disabled={busy} onClick={()=>download(r)}>Unduh · {r.file.name}</button>}
             </>}
           </article>)}</div>
-          <form onSubmit={send}><textarea aria-label="Pesan kanal" name="body" placeholder="Pesan uji" maxLength={4000} disabled={busy}/>
+          <form onSubmit={send}><textarea aria-label="Pesan kanal" name="body" placeholder="Tulis pesan" maxLength={4000} disabled={busy}/>
             <input name="attachment" type="file" disabled={busy}/>
             <small>Maksimal 10 MiB setelah enkripsi. Server tidak memindai isi file terenkripsi. Buka hanya file tepercaya.</small>
-            <button className="primary" disabled={busy}>Kirim di kanal uji</button>
+            <button className="primary" disabled={busy}>Kirim di kanal terenkripsi</button>
           </form>
         </>}
       </>}
