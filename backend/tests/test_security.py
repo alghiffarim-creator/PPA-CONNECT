@@ -19,8 +19,8 @@ class SecurityTests(unittest.TestCase):
             h={'Authorization':'Bearer '+r.json()['access_token']}
             with main.SessionLocal() as db:
                 upgraded=db.get(main.User,uid).password_hash
-                self.assertTrue(upgraded.startswith('pbkdf2_sha256$600000$'));self.assertTrue(main.verify_password(password,upgraded))
-            self.assertEqual(c.get('/api/security/status',headers=h).json()['hash_rounds'],600000)
+                self.assertTrue(upgraded.startswith('$argon2id$'));self.assertTrue(main.verify_password(password,upgraded))
+            self.assertEqual(c.get('/api/security/status',headers=h).json()['hash_algorithm'],'Argon2id')
             for i in range(5):
                 r=c.post('/api/auth/login',json={'email':email,'password':'incorrect'});self.assertEqual(r.status_code,401,r.text)
             r=c.post('/api/auth/login',json={'email':email,'password':password});self.assertEqual(r.status_code,429,r.text);self.assertGreater(int(r.headers['retry-after']),0)

@@ -125,13 +125,13 @@ def delete(root,key):
         # DB authorization is removed first; orphan files need maintenance.
         logging.getLogger('uvicorn.error').warning('Private storage cleanup failed; check orphan files.')
 
-def response(root,key,request=None,filename=None,media_type='application/octet-stream',content_disposition_type='inline',headers=None):
-    k=object_key(root,key);h=dict(headers or {})
-    h.update({'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox"})
+def read_bytes(root,key):
+    k=object_key(root,key)
     if not object_mode():
         p=local_path(root,key)
-        if not p.is_file():raise HTTPException(404,'File tidak ditemukan')
-        return FileResponse(p,filename=filename,media_type=media_type,content_disposition_type=content_disposition_type,headers=h)
+        if not p.is_file() or p.stat().st_size>LIMIT:
+            raise HTTPException(404,'File tidak ditemukan')
+        return p.read_bytes()
     try:
         if POSTGRES_MODE:data=db_read(k)
         else:
@@ -146,6 +146,16 @@ def response(root,key,request=None,filename=None,media_type='application/octet-s
         code=getattr(e,'response',{}).get('Error',{}).get('Code')
         if code in ('NoSuchKey','NotFound','404'):raise HTTPException(404,'File tidak ditemukan') from None
         raise HTTPException(503,'Penyimpanan cloud tidak tersedia') from None
+    return data
+
+def response(root,key,request=None,filename=None,media_type='application/octet-stream',content_disposition_type='inline',headers=None):
+    k=object_key(root,key);h=dict(headers or {})
+    h.update({'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox"})
+    if not object_mode():
+        p=local_path(root,key)
+        if not p.is_file():raise HTTPException(404,'File tidak ditemukan')
+        return FileResponse(p,filename=filename,media_type=media_type,content_disposition_type=content_disposition_type,headers=h)
+    data=read_bytes(root,key)
     if filename:h['Content-Disposition']=content_disposition_type+"; filename*=UTF-8''"+quote(filename,safe='')
     h['Accept-Ranges']='bytes';status=200;n=len(data)
     # Files capped at 10 MB; single byte ranges support seeking, with no public URLs.

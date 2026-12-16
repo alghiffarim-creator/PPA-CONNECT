@@ -3,6 +3,9 @@ from pathlib import Path
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Depends, WebSocket, WebSocketDisconnect, UploadFile, File, Form, Request, BackgroundTasks, Response
 from fastapi.responses import FileResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from .passwords import hash_password, verify_password, PREFIX as ARGON_PREFIX
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
@@ -156,6 +159,14 @@ class AccountMFA(Base):
     recovery = Column(Text, nullable=False, default='[]')
     last_step = Column(Integer, nullable=False, default=-1)
 app = FastAPI(title="PPA CONNECT API", version="3.0.2", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_input(request, exc):
+    # Never reflect passwords, OTPs, upload bodies or private message data.
+    return JSONResponse({"detail": "Data permintaan tidak valid."}, status_code=422)
+
+
 APP_ORIGINS = {FRONTEND_ORIGIN, "http://127.0.0.1:5173"}
 app.add_middleware(CORSMiddleware, allow_origins=list(APP_ORIGINS), allow_credentials=False, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"], allow_headers=["Authorization", "Content-Type", "X-PPA-Client", "X-PPA-User"])
 app.add_middleware(GuardMiddleware, origins=APP_ORIGINS)
@@ -178,25 +189,6 @@ def db_session():
     try: yield db
     finally: db.close()
 
-PASSWORD_ROUNDS = 600000
-
-def hash_password(password: str) -> str:
-    salt = os.urandom(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt, PASSWORD_ROUNDS)
-    return "pbkdf2_sha256$600000$" + base64.b64encode(salt + digest).decode()
-
-def verify_password(password: str, stored: str) -> bool:
-    try:
-        if len(password) > 256: return False
-        if stored.startswith("pbkdf2_sha256$600000$"):
-            rounds, encoded = PASSWORD_ROUNDS, stored.split("$", 2)[2]
-        else:
-            rounds, encoded = 240000, stored  # legacy V1-V2.5 hashes
-        raw = base64.b64decode(encoded, validate=True)
-        if len(raw) != 48: return False
-        actual = hashlib.pbkdf2_hmac("sha256", password.encode(), raw[:16], rounds)
-        return hmac.compare_digest(actual, raw[16:])
-    except Exception: return False
 
 # Perform comparable work on unknown accounts; no username enumeration via a fast failure.
 DUMMY_HASH = hash_password(secrets.token_hex(32))
@@ -345,8 +337,13 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
             audit(db,user.id,'mfa_failed',user.id);db.commit()
             raise HTTPException(401,'Kode verifikasi tidak valid atau telah digunakan.')
     login_accounts.clear(account_key)
-    if not user.password_hash.startswith("pbkdf2_sha256$600000$"):
-        user.password_hash = hash_password(data.password)
+    if os.getenv("PPA_REHASH_ON_LOGIN", "1") == "1" and not user.password_hash.startswith(ARGON_PREFIX):
+        upgraded = hash_password(data.password)
+        changed = db.query(User).filter_by(id=user.id, password_hash=user.password_hash).update(
+            {"password_hash": upgraded}, synchronize_session=False)
+        if changed != 1:
+            raise HTTPException(409, "Silakan ulangi login.")
+        audit(db, user.id, "password_hash_upgrade", user.id)
     if data.browser and request.cookies.get(ent.COOKIE):
         try:
             previous=decode_token(request.cookies[ent.COOKIE]);old=db.get(LoginSession,previous.get('sid'))
@@ -1196,9 +1193,9 @@ def push_test(data:PushEndpointIn,creds:HTTPAuthorizationCredentials=Depends(ses
 
 @app.get('/api/security/status')
 def security_status(db:Session=Depends(db_session),user:User=Depends(current_user)):
-    return {"version":"3.0.2", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_rounds":600000, "login_attempts":5,
+    return {"version":"3.0.2", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
             "login_window_seconds":300, "push_library":push_transport.transport_available(),
-            "legacy_password_hash":not user.password_hash.startswith("pbkdf2_sha256$600000$")}
+            "legacy_password_hash":not user.password_hash.startswith(ARGON_PREFIX)}
 
 # V2.9: optional per-account TOTP, replay protection, recovery, session management.
 def consume_factor(db,mfa,code,allow_recovery=True):
@@ -1286,6 +1283,7 @@ from . import social
 from . import productivity
 from . import radar
 from . import radius
+from . import sealed
 
 # Same-origin production SPA (no dev server, no source files, API/WS registered first).
 if cloud.CLOUD:

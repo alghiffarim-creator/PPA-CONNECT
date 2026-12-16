@@ -1,0 +1,9 @@
+dialog.sealed{width:min(500px,94vw);max-height:86dvh;margin:auto;padding:20px;border:1px solid var(--line);border-radius:18px;color:var(--fg);background:var(--panel);overflow:auto;overflow-wrap:anywhere}
+.sealed::backdrop{background:#04112099}
+.sealed header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.sealed p,.sealed summary,.sealed label{font-size:.9rem;line-height:1.5;margin:10px 0}
+.sealed form,.sealed-key,.sealed-list article{display:grid;gap:8px;padding:10px 0;border-top:1px solid var(--line)}
+.sealed label input:not([type=checkbox]),.sealed input[type=file],.sealed textarea{display:block;width:100%;min-width:0;margin-top:5px}
+.sealed code,.sealed-list p{white-space:pre-wrap;overflow-wrap:anywhere}
+.sealed summary{cursor:pointer}
+.sealed [role=alert]{color:var(--accent)}
