@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
 from sqlalchemy import create_engine, Column, Integer, String, Boolean, DateTime, Text, and_, or_, ForeignKey, func, case
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base, sessionmaker, Session, object_session
 from starlette.background import BackgroundTask
 import sqlite3, tempfile, struct
@@ -663,16 +664,37 @@ class CallRecord(Base):
     created = Column(Integer, nullable=False)
     updated = Column(Integer, nullable=False)
 
+class CallSeat(Base):
+    __tablename__ = 'call_seats'
+    user_id = Column(Integer, primary_key=True)
+    call_id = Column(Integer, nullable=False, index=True)
+    last_seen = Column(Integer, nullable=True)
+
+class CallSignal(Base):
+    __tablename__ = 'call_signals'
+    id = Column(Integer, primary_key=True)
+    call_id = Column(Integer, nullable=False, index=True)
+    sender = Column(Integer, nullable=False)
+    nonce = Column(String(64), nullable=False)
+    body = Column(Text, nullable=False)
+
+class SignalBatch(BaseModel):
+    need_answer: bool = False
+    cursor: int = 0
+    events: list[dict] = []
+
 class GroupIn(BaseModel):
     name: str
     member_ids: list[int]
 class GroupText(BaseModel):
     body: str
 class CallIn(BaseModel):
+    heartbeat: bool = False
     recipient_id: int
     kind: str
     sdp: str
 class CallAnswer(BaseModel):
+    heartbeat: bool = False
     sdp: str
 
 def group_access(db, uid, gid):
@@ -768,10 +790,18 @@ def company_delete(fid:int,db:Session=Depends(db_session),user:User=Depends(curr
 # WebRTC signaling only: audio/video travel peer-to-peer; no call recording.
 def expire_calls(db):
     now=int(time.time())
-    expired=db.query(CallRecord).filter(or_(and_(CallRecord.state=='ringing',CallRecord.created<now-90),and_(CallRecord.state=='accepted',CallRecord.updated<now-7200))).all()
-    for c in expired:
-        finish_call(db,c,'missed' if c.state=='ringing' else 'ended',now)
-    if expired: db.commit()
+    stale_seats=db.query(CallSeat.call_id).filter(CallSeat.last_seen < now-120)
+    stale=or_(
+        and_(CallRecord.state=='ringing',CallRecord.created<now-90),
+        and_(CallRecord.state=='accepted',or_(CallRecord.updated<now-7200,CallRecord.id.in_(stale_seats))),
+    )
+    ids=db.query(CallRecord.id).filter(stale).all()
+    for (cid,) in ids:
+        # Recheck under a write lock if acceptance or a heartbeat raced the scan.
+        if db.query(CallRecord).filter(CallRecord.id==cid,stale).update({'updated':CallRecord.updated},synchronize_session=False):
+            c=db.get(CallRecord,cid)
+            finish_call(db,c,'missed' if c.state=='ringing' else 'ended',now)
+    if ids: db.commit()
 def call_access(db,uid,cid):
     c=db.get(CallRecord,cid)
     if not c or uid not in (c.caller_id,c.callee_id): raise HTTPException(404,'Panggilan tidak ditemukan')
@@ -807,20 +837,69 @@ def calls_create(data:CallIn,background:BackgroundTasks,db:Session=Depends(db_se
     if data.kind not in ('audio','video') or not data.sdp.startswith('v=0') or len(data.sdp)>100000: raise HTTPException(400,'Panggilan tidak valid')
     expire_calls(db); ids=[user.id,data.recipient_id]
     if db.query(CallRecord).filter(CallRecord.state.in_(['ringing','accepted']),or_(CallRecord.caller_id.in_(ids),CallRecord.callee_id.in_(ids))).first(): raise HTTPException(409,'Salah satu pengguna sedang dalam panggilan')
-    now=int(time.time()); c=CallRecord(caller_id=user.id,callee_id=data.recipient_id,kind=data.kind,state='ringing',offer=data.sdp,created=now,updated=now);db.add(c);db.commit();background.add_task(push_call,c.id);return call_dict(db,c,True)
+    now=int(time.time()); c=CallRecord(caller_id=user.id,callee_id=data.recipient_id,kind=data.kind,state='ringing',offer=data.sdp,created=now,updated=now);db.add(c);db.flush()
+    try:
+        db.add_all([CallSeat(user_id=uid, call_id=c.id, last_seen=now if data.heartbeat and uid==user.id else None) for uid in sorted(ids)])
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409,'Salah satu pengguna sedang dalam panggilan')
+    background.add_task(push_call,c.id);return call_dict(db,c,True)
 @app.get('/api/calls/{cid}')
 def calls_get(cid:int,db:Session=Depends(db_session),user:User=Depends(current_user)):
     expire_calls(db);return call_dict(db,call_access(db,user.id,cid),True)
 @app.post('/api/calls/{cid}/accept')
 def calls_accept(cid:int,data:CallAnswer,db:Session=Depends(db_session),user:User=Depends(current_user)):
     expire_calls(db);c=call_access(db,user.id,cid)
-    if c.callee_id!=user.id or c.state!='ringing': raise HTTPException(409,'Panggilan tidak dapat diterima')
+    if c.callee_id!=user.id or not db.query(CallRecord).filter_by(id=cid,state='ringing').update({'state':'accepted'}): raise HTTPException(409,'Panggilan tidak dapat diterima')
     if not data.sdp.startswith('v=0') or len(data.sdp)>100000: raise HTTPException(400,'Jawaban tidak valid')
+    if data.heartbeat:
+        db.query(CallSeat).filter_by(call_id=cid,user_id=user.id).update({'last_seen':int(time.time())})
     c.answer=data.sdp;c.state='accepted';c.updated=int(time.time());db.add(CallTiming(call_id=c.id,accepted=c.updated));db.commit();return call_dict(db,c,True)
+@app.post('/api/calls/{cid}/sync')
+def call_sync(cid:int,data:SignalBatch,db:Session=Depends(db_session),user:User=Depends(current_user)):
+    c=call_access(db,user.id,cid)
+    enforce_limit(actions,(user.id,'call_sync'),180,60)
+    if len(data.events)>32 or data.cursor<0:
+        raise HTTPException(400,'Batch signaling tidak valid')
+    now=int(time.time())
+    # Serialize signal delivery with hang-up on SQLite and PostgreSQL.
+    active=db.query(CallRecord).filter(CallRecord.id==cid,CallRecord.state!='ended').update({'updated':now})
+    if not active:
+        return {'state':'ended','events':[]}
+    db.refresh(c)
+    seat=db.get(CallSeat,user.id)
+    if seat and seat.call_id==cid:
+        seat.last_seen=now
+    for event in data.events:
+        nonce=event.get('nonce')
+        body=json.dumps(event)
+        if not isinstance(nonce,str) or not 1<=len(nonce)<=64 or len(body)>110000 or event.get('type') not in ('ice','offer','answer','restart','camera'):
+            raise HTTPException(400,'Sinyal tidak valid')
+        kind,value=event['type'],event.get('value')
+        if kind in ('offer','answer') and (not isinstance(value,str) or not value.startswith('v=0')):
+            raise HTTPException(400,'SDP tidak valid')
+        if kind=='ice' and (not isinstance(value,dict) or not isinstance(value.get('candidate'),str) or len(body)>8192):
+            raise HTTPException(400,'Kandidat ICE tidak valid')
+        if kind in ('camera','restart') and not isinstance(value,bool):
+            raise HTTPException(400,'Status media tidak valid')
+        if event['type']=='offer' and user.id!=c.caller_id or event['type']=='answer' and user.id!=c.callee_id:
+            raise HTTPException(403,'Peran signaling tidak sesuai')
+        if not db.query(CallSignal.id).filter_by(call_id=cid,sender=user.id,nonce=nonce).first():
+            if db.query(CallSignal.id).filter_by(call_id=cid).count()>=4096:
+                raise HTTPException(429,'Batas sinyal panggilan tercapai')
+            db.add(CallSignal(call_id=cid,sender=user.id,nonce=nonce,body=body))
+    events=db.query(CallSignal).filter(CallSignal.call_id==cid,CallSignal.sender!=user.id,CallSignal.id>data.cursor).order_by(CallSignal.id).limit(64)
+    result={'state':c.state,'answer':c.answer if user.id==c.caller_id and data.need_answer else None,
+            'events':[{'id':e.id,'event':json.loads(e.body)} for e in events]}
+    db.commit()
+    return result
+
 @app.post('/api/calls/{cid}/end')
 def calls_end(cid:int,db:Session=Depends(db_session),user:User=Depends(current_user)):
     c=call_access(db,user.id,cid)
-    if c.state!='ended':
+    if db.query(CallRecord).filter(CallRecord.id==cid,CallRecord.state!='ended').update({'updated':CallRecord.updated}):
+        db.refresh(c)
         outcome='declined' if c.state=='ringing' and user.id==c.callee_id else 'cancelled' if c.state=='ringing' else 'ended'
         finish_call(db,c,outcome,int(time.time()));db.commit()
     return {'ok':True}
@@ -1063,6 +1142,8 @@ def admin_backup(data:BackupIn,db:Session=Depends(db_session),admin:User=Depends
 def finish_call(db,c,outcome,now):
     timing=db.get(CallTiming,c.id)
     if not timing:timing=CallTiming(call_id=c.id);db.add(timing)
+    db.query(CallSignal).filter_by(call_id=c.id).delete()
+    db.query(CallSeat).filter_by(call_id=c.id).delete()
     timing.finished=now;timing.outcome=outcome
     c.state='ended';c.offer=None;c.answer=None;c.updated=now
 

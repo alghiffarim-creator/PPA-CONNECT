@@ -58,6 +58,14 @@ Blueprint mengisi PPA_MODE, PPA_STORAGE_BUCKET dan SECRET_KEY otomatis. Jika set
 
 Jika ada layanan STUN/TURN yang disetujui IT, set `PPA_STUN_URLS` (contoh bentuk `stun:host:3478`), `PPA_TURN_URLS` (misalnya `turns:host:5349`), `PPA_TURN_SECRET` (secret REST coturn yang kuat dan sama pada server TURN, min. 32 karakter). Backend memberikan kredensial berumur 1 jam kepada pengguna yang terautentikasi. TURN harus benar-benar dikonfigurasi dan diuji; jangan memakai server gratis acak atau memasukkan kredensial TURN ke frontend. Tanpa TURN panggilan lintas NAT bisa gagal. STUN/TURN pihak ketiga melihat alamat jaringan klien; gunakan yang disetujui perusahaan.
 
+### Rilis perubahan panggilan
+
+1. Deploy revisi frontend dan backend bersama ke staging melalui Dockerfile yang sudah tersedia. Pertahankan basis data dan secret aplikasi. Saat startup, SQLAlchemy membuat tabel tambahan `call_signals` dan `call_seats`. Akun basis data aplikasi memerlukan izin membuat tabel dan indeks.
+2. Gunakan HTTPS tepercaya. Untuk coturn, konfigurasikan autentikasi REST dengan shared secret yang sama di backend. Sediakan URL UDP dan TCP/TLS sesuai jaringan pengguna, pisahkan beberapa URL dengan koma. Buka port listener dan rentang relay pada firewall host TURN. Lisensi coturn gratis. Host publik, trafik relay, dan layanan TURN terkelola dapat menimbulkan biaya.
+3. Pada staging, masuk dengan dua akun di dua perangkat. Uji suara dan video dua arah melalui Wi-Fi yang sama, lalu ulangi dengan satu perangkat di jaringan seluler. Periksa candidate pair terpilih di diagnostik WebRTC. Uji jaringan yang memerlukan relay dan pastikan kandidat bertipe `relay`.
+4. Hadapkan kartu bertulisan ke kamera depan dan belakang. Baca tulisan di pratinjau lokal, video utama lawan bicara, jendela mengambang, dan layar penuh. Uji mute, kamera nonaktif, berbagi layar, minimalkan dan buka halaman lain, berpindah jaringan, lalu tutup salah satu tab. Pastikan kedua perangkat dapat memanggil lagi dan indikator kamera/mikrofon padam.
+5. Catat perangkat, browser, jaringan, hasil tiap arah, serta hasil pemulihan sebelum mempromosikan revisi yang diuji ke produksi. Untuk rollback, deploy kembali revisi sebelumnya dan pertahankan tabel tambahan.
+
 ## 5. Backup dan migrasi
 
 Cloud beta baru; tidak ada migrasi otomatis SQLite. Pertahankan backup offline database lokal, uploads, dan server secrets. Backup terenkripsi SQLite lama masih hanya untuk lokal; cloud UI tidak menyediakan dump PostgreSQL. Sebelum data nyata: siapkan backup PostgreSQL dan semua objek Neon dengan kebijakan penyimpanan/restore sesuai IT, uji restore, rencanakan migrasi data yang terkontrol termasuk MFA keys, revoke sessions dan re-subscribe Web Push. Jangan upload data nyata ke repo. Antivirus ClamAV belum dipasang di image; validasi tipe file masih aktif, tetapi bukan pengganti scanner malware. Jangan gunakan beta ini untuk informasi perusahaan rahasia.

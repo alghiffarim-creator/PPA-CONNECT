@@ -23,5 +23,12 @@ class WorkspaceTest(unittest.TestCase):
             r=c.post(url,headers=ah,files=file,data={'scope':'all'});self.assertEqual(r.status_code,200,r.text);self.assertEqual(c.get(f'{url}/{r.json()["id"]}',headers=dh).content,b'hello')
             r=c.post('/api/calls',headers=ah,json={'recipient_id':b,'kind':'audio','sdp':'v=0\r\n'});self.assertEqual(r.status_code,200,r.text);cid=r.json()['id'];p=f'/api/calls/{cid}'
             self.assertEqual(c.get(p,headers=dh).status_code,404);self.assertEqual(c.get('/api/calls',headers=dh).json(),[]);self.assertEqual(c.post(p+'/accept',headers=ah,json={'sdp':'v=0'}).status_code,409)
+            batch={'events':[{'nonce':'late-ice','type':'ice','value':{'candidate':'candidate:test','sdpMid':'0'}}]}
+            for _ in range(2):
+                self.assertEqual(c.post(p+'/sync',headers=ah,json=batch).status_code,200)
+            self.assertEqual(c.post(p+'/sync',headers=dh,json={}).status_code,404)
+            events=c.post(p+'/sync',headers=bh,json={}).json()['events']
+            self.assertEqual([e['event'] for e in events],batch['events'])
+            self.assertEqual(c.post(p+'/sync',headers=bh,json={'cursor':events[0]['id']}).json()['events'],[])
             self.assertEqual(c.post(p+'/accept',headers=bh,json={'sdp':'v=0\r\n'}).status_code,200);self.assertEqual(c.get(p,headers=ah).json()['state'],'accepted');self.assertEqual(c.post(p+'/end',headers=dh).status_code,404);self.assertEqual(c.post(p+'/end',headers=ah).status_code,200);self.assertIsNone(c.get(p,headers=bh).json()['offer'])
 if __name__=='__main__':unittest.main()
