@@ -2,7 +2,7 @@
 import asyncio
 import secrets
 from time import monotonic, time
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass, asdict, field
 from threading import Lock
 
 from fastapi import Depends, HTTPException, Response
@@ -28,6 +28,8 @@ class Presence:
     sampled: int = 0
     first: float | None = None
     first_sample: int = 0
+    unavailable: bool = False
+    updated: float = field(default_factory=monotonic)
 
 
 # One current share per assignment. Never persist a sample or a trail.
@@ -51,7 +53,7 @@ def current_status(shift, now, db):
         return {"radius_seconds": 0}
     with _lock:
         record = _active.get((shift.id, shift.user_id))
-    if not record or not record.sequence:
+    if not record or (not wara.LIVE and not record.sequence):
         return {"radius_seconds": 0}
     if not valid_session(db, shift.user_id, record.session):
         return {"radius_seconds": 0}
@@ -59,6 +61,12 @@ def current_status(shift, now, db):
     result = {"radius_seconds": seconds}
     if record.point and seconds and (wara.PLAN if wara.LIVE else site_projection.calibration):
         result["position"] = {**record.point, "age": max(0, int(time() - record.sampled / 1000))}
+    if wara.LIVE and seconds:
+        result["share_state"] = ("visible" if "position" in result else
+                                 "unavailable" if record.unavailable else
+                                 "waiting" if not record.sequence or record.first is not None else
+                                 "uncertain")
+        result["update_age"] = max(0, int(monotonic()-record.updated))
     return result
 
 
@@ -116,6 +124,7 @@ class Sample(BaseModel):
 
 
 class Update(Stop):
+    unavailable: bool = False
     position: Sample | None = None
     sequence: int = Field(gt=0)
 
@@ -165,7 +174,7 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         if wara.LIVE and old.precise and sample is None:
             # Withdrawal with no location. Discard any previous fix and restart confirmation.
             store(key, Presence(session, data.key, now + delay, data.sequence, True,
-                                sampled=old.sampled), delay)
+                                sampled=old.sampled, unavailable=data.unavailable), delay)
             return {"seconds": seconds, "visible": False}
         if old.precise != (sample is not None):
             raise HTTPException(403, "Mode berbagi berbeda.")

@@ -79,7 +79,7 @@ export function RadiusShare({auth, home}) {
   async function start() {
     const plan = info?.plan;
     if (plan?.scope !== 'compound-v2' || !window.confirm(
-      'Bagikan titik GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Area privat dan batas yang meragukan tidak menampilkan pin. Berbagi dilanjutkan otomatis setelah dua bacaan aman. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
+      'Bagikan titik GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Detail area privat tidak dibagikan. Berbagi dilanjutkan otomatis setelah dua bacaan aman. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
     )) return;
     if (session.current || document.hidden || !info?.seconds) return;
     if (!navigator.geolocation || !window.isSecureContext) {
@@ -135,6 +135,7 @@ export function RadiusShare({auth, home}) {
       try {
         const fields = {key:run.key,sequence};
         if (valid) fields.position = {...reading.position,sampled:Math.trunc(position.timestamp)};
+        else if (!fresh) fields.unavailable = true;
         const result = await run.send('inside',fields);
         if (session.current !== run || sequence !== run.sequence) return;
         limit(result.seconds,now);

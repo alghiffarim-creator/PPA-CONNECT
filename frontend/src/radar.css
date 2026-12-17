@@ -72,3 +72,11 @@
 .location-strip .secondary{font-size:12px;flex:none;padding:8px 10px;min-height:36px}
 .radius-share.location-start{margin:8px 12px;overflow:auto;max-height:32dvh;flex:none}
 @media(max-width:500px){.location-strip{padding:6px 9px;gap:6px;font-size:12px}.location-strip .secondary{max-width:98px;white-space:normal}}
+.wara-presence{display:flex;align-items:center;gap:14px;font-size:12px;line-height:1.5;color:var(--muted);padding:4px 0 4px 6px}
+.wara-presence strong{font-size:15px;color:var(--fg)}
+.wara-presence .radar-portrait{box-shadow:0 0 0 2px var(--line)}
+.wara-presence .wara-state{display:flex;align-items:baseline;gap:6px;font-size:13px;font-weight:600;color:var(--fg)}
+.wara-state:before{content:"";display:block;width:8px;height:8px;flex:none;border-radius:50%;background:#8997aa}
+.wara-presence[data-state=visible] .wara-state:before{background:#10b981}
+.wara-presence:is([data-state=uncertain],[data-state=waiting]) .wara-state:before{background:#e69b20}
+.wara-presence:is([data-state=unavailable],[data-state=expired]) .wara-state:before{background:#ec5364}

@@ -52,13 +52,42 @@ function Marker({person, selected, select}) {
   </button>;
 }
 
+const sharingLabels = {
+  visible: 'Berbagi · Pin terlihat',
+  uncertain: 'Lokasi belum pasti · Pin disembunyikan',
+  waiting: 'Menunggu GPS',
+  unavailable: 'GPS tidak tersedia',
+  idle: 'Tidak sedang berbagi',
+  expired: 'Pembaruan kedaluwarsa',
+};
+
+function SharingStatus({person, sent}) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (!person.radius_seconds) return;
+    const timer = setInterval(()=>tick(n=>n+1),1000);
+    return () => clearInterval(timer);
+  }, [person.radius_seconds]);
+  const elapsed = Math.max(0,(performance.now()-sent)/1000);
+  const state = !person.radius_seconds ? 'idle' : elapsed >= person.radius_seconds ? 'expired'
+    : person.share_state || 'waiting';
+  return <div className="wara-presence" data-state={state}>
+    <Portrait person={person}/>
+    <div><strong>{person.name}</strong>
+      <div className="wara-state">{sharingLabels[state]}</div>
+      {person.radius_seconds > elapsed && person.update_age != null &&
+        <div>Update {Math.floor(person.update_age+elapsed)} detik lalu</div>}
+    </div>
+  </div>;
+}
+
 function MapPanel({plan, people, sent, enabled}) {
   const [cx,cy] = plan.fence.length ? centroid(plan.fence) : [444,402];
   const [zoom, setZoom] = useState(1);
   const [selected, select] = useState(null);
   const viewport = useRef(null);
   const [, tick] = useState(0);
-  const hasPoints = people.some(p => p.position);
+  const hasPoints = people.some(p => p.radius_seconds > 0);
   useEffect(() => {
     if (!hasPoints) return;
     const timer = setInterval(() => tick(n => n + 1), 500);
@@ -75,7 +104,7 @@ function MapPanel({plan, people, sent, enabled}) {
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
     </div></header>
     <div className="radius-roster">
-      <strong>{visible.length} berbagi · Kompleks Mess Wara</strong>
+      <strong>{active.length} sesi aktif · {visible.length} pin terlihat</strong>
       <p>{enabled ? 'Garis hijau mengikuti pagar. Pin disembunyikan di area privat dan jika akurasi GPS ditambah margin peta menyentuh batas.' : 'Konfigurasi zona belum tersedia.'}</p>
       {enabled && plan.checkErrorsM && <details><summary>Margin peta {plan.margin} m</summary>
         <p>Selisih uji U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Selisih di lokasi lain bisa lebih besar.</p>
@@ -103,7 +132,7 @@ function MapPanel({plan, people, sent, enabled}) {
         <span>Akurasi HP ±{person.position.accuracy} m · Margin peta {plan.margin} m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
         <button onClick={() => select(null)}>Tutup detail</button>
       </div> : visible.length ? <span>{visible.length} posisi · Ketuk penanda untuk detail</span>
-      : <><MapPinOff size={16}/> Belum ada posisi yang dapat ditampilkan. Tunggu dua bacaan GPS valid dari petugas yang berbagi.</>}
+      : <><MapPinOff size={16}/> Belum ada pin. Lihat status GPS di Penugasan lapangan.</>}
     </footer>
   </section>;
 }
@@ -190,7 +219,9 @@ export function RadarPage({auth, users, access}) {
         {error && <p role="alert">{error}</p>}
         {!people.length && <p role="status">{data.people.length ? 'Tidak ada hasil untuk filter ini.' : 'Belum ada penugasan pada tanggal ini.'}</p>}
         {people.map(p => <section key={p.id}>
-          <strong>{p.name}</strong>
+          {p.status === 'Dalam shift'
+            ? <SharingStatus person={{...p,avatar:users.find(u=>u.id===p.user_id)?.avatar}} sent={result.sent}/>
+            : <strong>{p.name}</strong>}
           <small style={{borderLeftColor: tones[p.status]}}>{p.status} · {p.start}–{p.end} WITA</small>
           <p>{p.assignment}</p>
 
