@@ -5,12 +5,12 @@ from time import monotonic, time
 from dataclasses import dataclass, asdict
 from threading import Lock
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from .main import current_user, db_session, decode_token, session_credentials, valid_session
-from . import radar, site_projection
+from . import radar, site_projection, wara
 from .radar import FieldShift, SITE, app, shift_status
 
 TTL = 45
@@ -26,6 +26,8 @@ class Presence:
     precise: bool = False
     point: dict | None = None
     sampled: int = 0
+    first: float | None = None
+    first_sample: int = 0
 
 
 # One current share per assignment. Never persist a sample or a trail.
@@ -55,7 +57,7 @@ def current_status(shift, now, db):
         return {"radius_seconds": 0}
     seconds = max(0, int(record.deadline - monotonic()))
     result = {"radius_seconds": seconds}
-    if record.point and seconds and site_projection.calibration:
+    if record.point and seconds and (wara.PLAN if wara.LIVE else site_projection.calibration):
         result["position"] = {**record.point, "age": max(0, int(time() - record.sampled / 1000))}
     return result
 
@@ -75,10 +77,15 @@ def my_shift(user=Depends(current_user), db: Session = Depends(db_session)):
 
 
 @app.get(PATH)
-def availability(shift=Depends(my_shift)):
+def availability(response: Response, shift=Depends(my_shift)):
+    response.headers["Cache-Control"] = "private, no-store"
     if not shift:
         return {}
     now = radar.site_now()
+    if wara.LIVE:
+        seconds = window(shift, now)
+        return {"plan": wara.PLAN if seconds else None, "shift": shift.id, "end": shift.end,
+                "seconds": seconds, "status": shift_status(shift, now)}
     config = site_projection.calibration
     zones = [asdict(z) for z in config.zones] if config and window(shift, now) else []
     return {"zones": zones, "shift": shift.id, "status": shift_status(shift, now), "end": shift.end,
@@ -92,6 +99,7 @@ class Start(BaseModel):
 
 class Begin(Start):
     precise: bool = False
+    version: str = ""
 
 
 class Stop(Start):
@@ -128,7 +136,10 @@ async def start(data: Begin, shift=Depends(my_shift), creds=Depends(session_cred
     seconds = check_window(data, shift)
     delay = min(seconds, TTL)
     session = decode_token(creds.credentials)["sid"]
-    if data.precise and not site_projection.calibration:
+    if wara.LIVE:
+        if not data.precise or not wara.PLAN or data.version != wara.PLAN["version"]:
+            raise HTTPException(403, "Peta Wara berubah atau belum tersedia.")
+    elif data.precise and not site_projection.calibration:
         raise HTTPException(403, "Zona kerja belum terverifikasi.")
     record = Presence(session, secrets.token_hex(16), monotonic() + delay, precise=data.precise)
     with _lock:
@@ -155,14 +166,19 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         if sample:
             sampled = sample.sampled
             age = time() - sampled / 1000
-            point = site_projection.approved_point(sample.east, sample.north, sample.accuracy)
+            project = wara.approved_point if wara.LIVE else site_projection.approved_point
+            point = project(sample.east, sample.north, sample.accuracy)
             if not point or sampled <= old.sampled or not -1 <= age <= 10:
                 _active.pop(key)
                 raise HTTPException(403, "Sampel tidak memenuhi syarat.")
             delay = min(delay, TTL - max(0, age))
+        first = old.first if old.first is not None else now
+        first_sample = old.first_sample or sampled
+        if wara.LIVE and (now-first < 10 or sampled-first_sample < 10000):
+            point = None
         store(key, Presence(session, data.key, now + delay, data.sequence,
-                            old.precise, point, sampled), delay)
-    return {"seconds": seconds}
+                            old.precise, point, sampled, first, first_sample), delay)
+    return {"seconds": seconds, "visible": point is not None}
 
 
 @app.post(PATH + "/stop")

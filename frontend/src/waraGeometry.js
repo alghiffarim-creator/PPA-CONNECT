@@ -78,3 +78,11 @@ export function classify(xy,r,ring,plan) {
   if(status!=='inside') return status;
   return plan.privateAreas.some(zone=>relation(p,zone.map(project),r)!=='outside')?'private':'inside';
 }
+
+export function inParking(xy, accuracy, plan) {
+  if (!(accuracy > 0 && accuracy <= 8) || !plan.parking?.length) return false;
+  const r = plan.margin + accuracy;
+  const project = p => local(p,plan.projection);
+  return classify(xy,r,plan.fence,plan)==='inside' &&
+    relation(project(xy),plan.parking.map(project),r)==='inside';
+}

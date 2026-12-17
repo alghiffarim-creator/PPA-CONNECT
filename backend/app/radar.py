@@ -15,7 +15,9 @@ from fastapi import Depends, HTTPException, Response
 
 from .main import Base, User, admin_only, app, audit, current_user, db_session
 
-SITE = "ppa-tanjung"
+from . import wara
+
+SITE = "mess-wara" if wara.LIVE else "ppa-tanjung"
 # Site owner-designated administrator for PPA Tanjung.
 RADAR_ADMIN_EMAIL_HASH = "d44b0aeb2b8d12c34bed4de06dc0270151d3ef9238957b5ea2c155c152f7f931"
 
@@ -44,7 +46,7 @@ def can_preview_wara(user):
 
 @app.get("/api/admin/field/wara-preview/plan")
 def wara_preview(response: Response, user=Depends(admin_only)):
-    if not can_preview_wara(user):
+    if wara.LIVE or not can_preview_wara(user):
         raise HTTPException(403, "Akses pratinjau Wara diperlukan.")
     response.headers["Cache-Control"] = "private, no-store"
     assets = Path(__file__).parent / "assets"
@@ -59,11 +61,22 @@ def wara_preview(response: Response, user=Depends(admin_only)):
     return {**plan, "map": "data:image/svg+xml;base64," + image, "demo": True}
 
 
+@app.get("/api/admin/field/mess-wara/plan")
+def live_plan(response: Response, user=Depends(admin_only)):
+    if not wara.LIVE or not has_access(user):
+        raise HTTPException(403, "Akses radar Wara diperlukan.")
+    response.headers["Cache-Control"] = "private, no-store"
+    image = base64.b64encode((wara.ROOT / "wara-base.svg").read_bytes()).decode()
+    return {"map": "data:image/svg+xml;base64," + image,
+            "parking": wara.PLAN["parking"] if wara.PLAN else [],
+            "fence": wara.PLAN["fence"] if wara.PLAN else []}
+
+
 @app.get("/api/field/me/radar-access")
 def radar_access(response: Response, user=Depends(current_user)):
     response.headers["Cache-Control"] = "private, no-store"
     sites = [SITE] if has_access(user) else []
-    if can_preview_wara(user):
+    if not wara.LIVE and can_preview_wara(user):
         sites.append(WARA_PREVIEW)
     return {"sites": sites}
 
@@ -126,8 +139,8 @@ def overview(day: date | None = None, admin=Depends(site_admin), db: Session = D
     asset = Path(__file__).parent / "assets" / "PPA_Tanjung_Site_Map.svg"
     return {
         "day": day, "today": now.date(), "clock": now.strftime("%H:%M"),
-        "position_enabled": site_projection.calibration is not None,
-        "map": "data:image/svg+xml;base64," + base64.b64encode(asset.read_bytes()).decode(),
+        "position_enabled": bool(wara.PLAN) if wara.LIVE else site_projection.calibration is not None,
+        "map": None if wara.LIVE else "data:image/svg+xml;base64," + base64.b64encode(asset.read_bytes()).decode(),
         "people": [
             {"id": shift.id, "user_id": person.id, "name": person.name,
              "start": shift.start, "end": shift.end, "assignment": shift.assignment,

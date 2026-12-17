@@ -54,3 +54,15 @@
   :root[data-ppa-motion=on] .map-person::before{content:"";position:absolute;inset:0;border-radius:50%;border:3px solid #008460;animation:map-pulse 2.6s ease-out infinite;z-index:-1}
 }
 @keyframes map-pulse{from{transform:scale(1);opacity:.8}to{transform:scale(1.8);opacity:0}}
+.radar-map .map-person{margin:-57px 0 0 -22px;background:#007c62;border-radius:50%;box-shadow:0 5px 12px #002c3655}
+.radar-map .map-person::after{content:"";position:absolute;top:34px;width:20px;height:20px;border-radius:3px;transform:rotate(45deg);background:#007c62;z-index:-1}
+.radar-map .map-person b{top:auto;bottom:calc(100% + 7px)}
+.radar-map .map-person .radar-portrait{overflow:hidden;box-shadow:0 0 0 2px white}
+.radar-map .map-person[aria-pressed=true]{z-index:4}
+.radar-map .radius-roster button[aria-pressed=true]{background:#007c62;color:white}
+.radar-map .radius-roster button{margin:4px}
+@media(prefers-reduced-motion:no-preference){
+  :root[data-ppa-motion=on] .live-wave{animation:wara-live-scan 5s ease-out infinite}
+}
+@keyframes wara-live-scan{from{r:10px;opacity:.9}to{r:455px;opacity:0}}
+@media(max-width:760px){.radar-layout .radar-map{grid-row:1}}

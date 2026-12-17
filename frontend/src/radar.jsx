@@ -2,9 +2,9 @@ import React, {useEffect, useRef, useState} from 'react';
 import {CalendarPlus, RefreshCw, MapPinOff} from 'lucide-react';
 import './radar.css';
 
-const WaraPreview = React.lazy(() => import('./WaraPreview.jsx'));
+import {centroid} from './waraGeometry';
 
-const site = 'ppa-tanjung';
+const site = 'mess-wara';
 const endpoint = '/api/admin/field/' + site;
 
 // App refreshes its session helper on render. Only restart a read when its scope changes.
@@ -29,7 +29,7 @@ function useRadarRead(path, auth, scope, refresh = 0) {
 export function useRadarAccess(user, token, auth) {
   const scope = user?.role === 'admin' && token ? token : null;
   const result = useRadarRead('/api/field/me/radar-access', auth, scope);
-  return (result?.data?.sites || []).filter(id => id === site || id === 'wara-preview');
+  return (result?.data?.sites || []).filter(id => id === site);
 }
 
 const tones = {'Terjadwal': '#4088df', 'Dalam shift': '#1aaf88', 'Istirahat': '#d99825', 'Selesai': '#8191a6'};
@@ -44,20 +44,21 @@ function Portrait({person}) {
 
 function Marker({person, selected, select}) {
   const {x, y, zone} = person.position;
-  return <button type="button" className="map-person" aria-pressed={selected}
-    style={{left: x / 660 * 100 + '%', top: y / 668.6 * 100 + '%'}}
+  return <button type="button" className="map-person" data-shift={person.id} aria-pressed={selected}
+    style={{left: (x-120) / 680 * 100 + '%', top: (y-10) / 790 * 100 + '%'}}
     aria-label={person.name + ', ' + zone} onClick={() => select(person.id)}>
     <Portrait person={person}/>
     <b>{person.name.split(' ')[0]}</b>
   </button>;
 }
 
-function MapPanel({src, people, sent, enabled}) {
+function MapPanel({plan, people, sent, enabled}) {
+  const [cx,cy] = plan.fence.length ? centroid(plan.fence) : [444,402];
   const [zoom, setZoom] = useState(1);
   const [selected, select] = useState(null);
   const viewport = useRef(null);
   const [, tick] = useState(0);
-  const hasPoints = people.some(p => p.radius_seconds > 0);
+  const hasPoints = people.some(p => p.position);
   useEffect(() => {
     if (!hasPoints) return;
     const timer = setInterval(() => tick(n => n + 1), 500);
@@ -68,23 +69,26 @@ function MapPanel({src, people, sent, enabled}) {
   const visible = active.filter(p => enabled && p.position && p.position.age + elapsed < 45);
   const person = visible.find(p => p.id === selected);
   return <section className="radar-map">
-    <header><strong>Denah PPA Tanjung</strong><div>
+    <header><strong>Mess Adaro Wara</strong><div>
       <button disabled={zoom === 1} onClick={() => setZoom(zoom - .5)} aria-label="Perkecil">−</button>
       <button disabled={zoom === 3} onClick={() => setZoom(zoom + .5)} aria-label="Perbesar">+</button>
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
     </div></header>
     <div className="radius-roster">
-      <strong>Dalam radius 153 m · {active.length}</strong>
-      {!enabled && <p>Posisi GPS belum ditampilkan. Batas zona kerja dan kalibrasi denah masih perlu diverifikasi.</p>}
-      {active.map(p => <details key={p.id}>
-        <summary><Portrait person={p}/>{p.name}</summary>
-        <p>{p.assignment} · {p.start}–{p.end} WITA</p>
-      </details>)}
+      <strong>{visible.length} berbagi · Parkir internal</strong>
+      <p>{enabled ? 'Zona hijau menunjukkan parkir yang diizinkan. Pin hanya muncul jika GPS dan margin peta muat di dalamnya.' : 'Konfigurasi zona belum tersedia.'}</p>
+      {visible.map(p => <button key={p.id} onClick={()=>{select(p.id); viewport.current.querySelector('[data-shift="'+p.id+'"]')?.scrollIntoView({block:"nearest",inline:"nearest"});}} aria-pressed={p.id===selected}>{p.name}</button>)}
     </div>
-    <div ref={viewport} className="radar-viewport" tabIndex={0} aria-label="Denah skematik PPA Tanjung">
-      <div className="map-stage" style={{width: zoom * 100 + '%'}}>
-        <svg viewBox="0 0 660 668.6" role="img" aria-label="Gudang di atas, gerbang di bawah">
-          <image href={src} x="-84" y="-147" width="1100" height="900"/>
+    <div ref={viewport} className="radar-viewport" tabIndex={0} aria-label="Denah Mess Adaro Wara">
+      <div className="map-stage" style={{width: zoom * 100 + '%',maxWidth:zoom===1?'55vh':undefined,margin:'auto'}}>
+        <svg viewBox="120 10 680 790" role="img" aria-label="Gerbang di bawah, parkir internal kanan bawah">
+          <image href={plan.map} x="120" y="10" width="680" height="790"/>
+          <clipPath id="wara-live-fence"><polygon points={plan.fence.join(' ')}/></clipPath>
+          <g clipPath="url(#wara-live-fence)">
+            <circle className="live-wave" cx={cx} cy={cy} r="20" fill="none" stroke="#0d9488" strokeWidth="2"/>
+            <polygon points={plan.parking.join(' ')} fill="#16b981" fillOpacity=".25" stroke="#007354" strokeWidth="2" strokeDasharray="6 3"/>
+          </g>
+          <circle cx={cx} cy={cy} r="6" stroke="white" strokeWidth="2" fill="#ea681f"/>
         </svg>
         {visible.map(p => <Marker key={p.id} person={p} selected={p.id === selected} select={select}/>)}
       </div>
@@ -93,10 +97,10 @@ function MapPanel({src, people, sent, enabled}) {
       {person ? <div className="map-detail">
         <strong>{person.name} · {person.position.zone}</strong>
         <span>{person.assignment} · {person.start}–{person.end} WITA</span>
-        <span>Ketelitian GPS ±{person.position.accuracy} m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
+        <span>Akurasi HP ±{person.position.accuracy} m · Galat model sekitar 10 m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
         <button onClick={() => select(null)}>Tutup detail</button>
       </div> : visible.length ? <span>{visible.length} posisi · Ketuk penanda untuk detail</span>
-      : <><MapPinOff size={16}/> Belum ada posisi yang dapat ditampilkan. Status radius saja tidak menampilkan titik.</>}
+      : <><MapPinOff size={16}/> Belum ada posisi yang dapat ditampilkan. Tunggu dua bacaan GPS valid dari petugas yang berbagi.</>}
     </footer>
   </section>;
 }
@@ -113,56 +117,14 @@ function ShiftForm({users, day, busy, submit, close}) {
     </select></label>
     <label>Mulai<input required type="time" name="start" max="16:49"/></label>
     <label>Selesai<input required type="time" name="end" defaultValue="16:50" max="16:50"/></label>
-    <label>Tugas lapangan<input required name="assignment" maxLength={120} placeholder="Contoh: Inspeksi gudang"/></label>
+    <label>Tugas lapangan<input required name="assignment" maxLength={120} placeholder="Contoh: Inspeksi parkir"/></label>
     <div><button type="button" className="secondary" disabled={busy} onClick={close}>Batal</button>
       <button className="primary" disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan shift'}</button></div>
   </form>;
 }
 
-function RadiusStatus({person, sent}) {
-  const [now, setNow] = useState(() => performance.now());
-  useEffect(() => {
-    if (!person.radius_seconds) return;
-    const timer = setInterval(() => setNow(performance.now()), 500);
-    return () => clearInterval(timer);
-  }, [person.radius_seconds]);
-  if (person.status !== 'Dalam shift') return null;
-  const fresh = person.radius_seconds > 0 && Math.max(now, performance.now()) < sent + person.radius_seconds * 1000;
-  return <p className={fresh ? 'radius-valid' : ''}>{fresh ? 'HP melaporkan dalam radius 153 m' : 'Status radius belum tersedia'}</p>;
-}
-
 export function RadarPage({auth, users, access}) {
-  const [preview, setPreview] = useState(false);
-  const tanjung = access.includes(site);
-  const wara = access.includes('wara-preview');
-  const demo = wara && (preview || !tanjung);
-  return <>
-    {tanjung && wara && <div className="wara-tabs" role="group" aria-label="Tampilan radar">
-      <button aria-pressed={!demo} onClick={() => setPreview(false)}>PPA Tanjung</button>
-      <button aria-pressed={demo} onClick={() => setPreview(true)}>Pratinjau Wara · DEMO</button>
-    </div>}
-    {demo ? <DemoPlan auth={auth}/> : tanjung && <TanjungPage auth={auth} users={users}/>}
-  </>;
-}
-
-function DemoPlan({auth}) {
-  const path = '/api/admin/field/wara-preview/plan';
-  const [version, refresh] = useState(0);
-  const result = useRadarRead(path, auth, path, version);
-  useEffect(() => {
-    const recheck = () => refresh(n => n + 1);
-    const timer = setInterval(recheck, 45000);
-    window.addEventListener('focus', recheck);
-    return () => {clearInterval(timer); window.removeEventListener('focus', recheck);};
-  }, []);
-  if (!result) return <p role="status">Memuat pratinjau Wara…</p>;
-  if (!result.data?.demo) return <p role="alert">Pratinjau tidak tersedia. Periksa akses Wara.</p>;
-  return <React.Suspense fallback={<p role="status">Memuat editor Wara…</p>}>
-    <WaraPreview plan={result.data}/>
-  </React.Suspense>;
-}
-
-function TanjungPage({auth, users}) {
+  const plan = useRadarRead(endpoint+'/plan', auth, access.includes(site) ? site : null);
   const [day, setDay] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [query, search] = useState('');
@@ -174,7 +136,7 @@ function TanjungPage({auth, users}) {
   const path = endpoint + '/overview' + (day ? '?day=' + day : '');
   const result = useRadarRead(path, auth, path, refresh);
   useEffect(() => {
-    const timer = setInterval(() => {if (!document.hidden) reload();}, 15000);
+    const timer = setInterval(() => {if (!document.hidden) reload();}, 5000);
     window.addEventListener('focus', reload);
     return () => {clearInterval(timer); window.removeEventListener('focus', reload);};
   }, []);
@@ -192,13 +154,15 @@ function TanjungPage({auth, users}) {
     } catch (err) {setError(err.message);}
     finally {setBusy(false);}
   }
+  if (plan?.error) return <p role="alert">{plan.error}</p>;
+  if (!plan?.data) return <p role="status">Memuat denah Wara…</p>;
   if (result?.error) return <div role="alert">{result.error} <button onClick={reload}>Coba lagi</button></div>;
   if (!result?.data) return <p role="status">Memuat jadwal…</p>;
   const data = result.data;
   const people = data.people.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase())
     && (!status || p.status === status));
   return <div className="radar-board">
-    <header><b>PPA Tanjung</b> Jadwal lapangan · Diperbarui {data.clock} WITA
+    <header><b>Live Radar · Mess Wara</b> Jadwal lapangan · Diperbarui {data.clock} WITA
       <button onClick={reload} aria-label="Perbarui jadwal"><RefreshCw size={16}/></button></header>
     <div className="radar-filters">
       <label>Tanggal shift<input type="date" value={data.day} disabled={busy || editing}
@@ -226,13 +190,13 @@ function TanjungPage({auth, users}) {
           <strong>{p.name}</strong>
           <small style={{borderLeftColor: tones[p.status]}}>{p.status} · {p.start}–{p.end} WITA</small>
           <p>{p.assignment}</p>
-          <RadiusStatus person={p} sent={result.sent}/>
+
           {p.status !== 'Selesai' && !editing && <button className="secondary" disabled={busy} onClick={() => {
             if (window.confirm('Batalkan shift ' + p.name + ' tanggal ' + data.day + ' pukul ' + p.start + '?')) save(null, p.id);
           }}>Batalkan shift</button>}
         </section>)}
       </aside>
-      <MapPanel key={data.day} src={data.map} sent={result.sent} enabled={data.position_enabled}
+      <MapPanel key={data.day} plan={plan.data} sent={result.sent} enabled={data.position_enabled}
         people={people.map(p => ({...p, avatar: users.find(u => u.id === p.user_id)?.avatar}))}/>
     </div>
   </div>;

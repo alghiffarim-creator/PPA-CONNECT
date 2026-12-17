@@ -35,3 +35,12 @@ test('north/east inverse and independent checks',()=>{
   assert.equal(checkDistance('115, -2',checks.U1,projection),null);
   assert.equal(checkDistance('',checks.U2,projection),null);
 });
+
+test('parking requires clearance beyond accuracy and survey error',async()=>{
+  const {inParking}=await import('../src/waraGeometry.js');
+  const live={...plan,margin:projection.fitRMSEm,parking:[[520,655],[727,655],[727,731],[694,729],[646,725],[592,719],[520,709]]};
+  assert.equal(inParking([660,691],2,live),true);
+  assert.equal(inParking([660,691],7,live),false);
+  for(const xy of [[406,694],[444,402],[270,705],[501,366],[406,538],[520,690]])
+    assert.equal(inParking(xy,1,live),false);
+});

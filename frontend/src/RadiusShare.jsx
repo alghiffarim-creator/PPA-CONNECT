@@ -1,22 +1,21 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {MapPin} from 'lucide-react';
 
-const endpoint = '/api/field/me/radius';
-const center = {lat: -2.1810347, lon: 115.4366752};
-const radius = 153;
+import {inParking, fromLocal} from './waraGeometry';
 
-// WGS84 local tangent plane at Spotlight.
-function classify({latitude, longitude, accuracy}, zones) {
-  const north = (latitude - center.lat) * 110576;
-  const east = (longitude - center.lon) * 111239;
-  const distance = Math.hypot(north, east);
-  if (distance > radius) return 'Di luar radius. Berbagi berhenti.';
-  if (!Number.isFinite(distance) || !(accuracy > 0) || accuracy > 30 || distance + accuracy > radius)
-    return 'Posisi belum cukup pasti. Berbagi berhenti.';
-  if (!zones) return {};
-  if (!zones.some(z => Math.hypot(east-z.east, north-z.north) + accuracy <= z.radius))
-    return 'Di luar zona kerja terverifikasi. Berbagi berhenti.';
-  return {east, north, accuracy};
+const endpoint = '/api/field/me/radius';
+
+function locate({latitude, longitude, accuracy}, plan) {
+  const {projection, margin} = plan;
+  const [lat,lon] = projection.referenceLatLon;
+  const [m,n] = projection.metresPerDegreeLatLon;
+  const north = (latitude-lat)*m, east = (longitude-lon)*n;
+  if (![north,east,accuracy].every(Number.isFinite) || accuracy <= 0 || accuracy > 8)
+    return 'GPS belum cukup akurat.';
+  const xy = fromLocal([north,east],projection);
+  if (!inParking(xy,accuracy,plan))
+    return 'Di luar zona atau terlalu dekat batas parkir. GPS ±'+Math.ceil(accuracy)+' m ditambah margin peta '+margin.toFixed(1)+' m.';
+  return {east,north,accuracy};
 }
 
 export function RadiusShare({auth}) {
@@ -49,7 +48,7 @@ export function RadiusShare({auth}) {
         const data = await reader.current(endpoint);
         if (closed) return;
         setInfo(data);
-        if (session.current && (!data.seconds || data.shift !== session.current.shift))
+        if (session.current && (!data.seconds || data.shift !== session.current.shift || data.plan?.version !== session.current.version))
           stop('Shift dijeda atau selesai.');
       } catch {
         if (!closed) {
@@ -75,18 +74,18 @@ export function RadiusShare({auth}) {
     };
   }, []);
 
-  async function start(precise = false) {
-    const zones = precise ? info?.zones : null;
-    if (precise && (!zones?.length || !window.confirm(
-      'Bagikan posisi aktual kepada admin PPA Tanjung selama Beranda terbuka? Posisi terakhir ditampilkan maksimal 45 detik. Hentikan sebelum memasuki area privat.'
-    ))) return;
+  async function start() {
+    const plan = info?.plan;
+    if (!plan || !window.confirm(
+      'Bagikan titik GPS dan profil kepada admin radar Wara saat shift aktif di parkir internal? Hanya posisi terakhir hingga 45 detik. Tekan Hentikan berbagi atau tinggalkan Beranda untuk berhenti.'
+    )) return;
     if (session.current || document.hidden || !info?.seconds) return;
     if (!navigator.geolocation || !window.isSecureContext) {
       setMessage('GPS memerlukan browser yang mendukung lokasi dan HTTPS.');
       return;
     }
     const shift = info.shift;
-    const run = {shift, sequence: 0, last: -Infinity, send: (action, fields) =>
+    const run = {shift, version: plan.version, sequence: 0, last: -Infinity, send: (action, fields) =>
       auth(endpoint + '/' + action, {method: 'POST', keepalive: action === 'stop',
         body: JSON.stringify({shift, ...fields})})};
     session.current = run;
@@ -110,19 +109,20 @@ export function RadiusShare({auth}) {
       if (session.current !== run) return;
       const now = performance.now();
       if (document.hidden || now >= run.deadline) return stop('Berbagi dijeda.');
-      const reading = classify(position.coords, zones);
-      if (typeof reading === 'string') return stop(reading);
-      if (Math.abs(Date.now() - position.timestamp) > 10000 || run.pending || now - run.last < 12000) return;
+      const reading = locate(position.coords, plan);
+      if (typeof reading === 'string') return stop(reading+' Berbagi berhenti.');
+      if (Math.abs(Date.now() - position.timestamp) > 10000) return stop('GPS kedaluwarsa.');
+      if (run.pending || now - run.last < 12000) return;
       run.last = now;
       run.pending = true;
       try {
         const fields = {key: run.key, sequence: ++run.sequence};
-        if (precise) fields.position = {...reading, sampled: Math.trunc(position.timestamp)};
+        fields.position = {...reading, sampled: Math.trunc(position.timestamp)};
         const result = await run.send('inside', fields);
         if (session.current !== run) return;
         limit(result.seconds, now);
         watchdog();
-        setMessage(precise ? 'Posisi aktual sedang dibagikan' : 'Berbagi aktif · Dalam radius 153 m');
+        setMessage(result.visible ? 'Berbagi aktif · Parkir internal' : 'Bacaan pertama diterima. Tunggu konfirmasi GPS berikutnya.');
       } catch {fail();}
       finally {run.pending = false;}
     }
@@ -138,7 +138,7 @@ export function RadiusShare({auth}) {
     try {
       const sent = performance.now();
       watchdog();
-      const result = await run.send('start', precise ? {precise: true} : {});
+      const result = await run.send('start', {precise:true,version:plan.version});
       if (session.current !== run) return;
       run.key = result.key;
       limit(result.seconds, sent);
@@ -149,16 +149,11 @@ export function RadiusShare({auth}) {
 
   if (!info?.shift) return null;
   return <section className="radius-share">
-    <div><strong><MapPin size={17}/> PPA Tanjung · {info.status} · sampai {info.end} WITA</strong>
-      <p>HP memeriksa GPS selama Beranda terbuka. Mode status radius 153 m menyimpan koordinat di HP. Status kedaluwarsa dalam 45 detik.</p>
-      {info.zones?.length > 0 && <p>Jika memilih posisi aktual, admin site dapat melihat titik terakhir di zona kerja selama maksimal 45 detik.</p>}
-      <p>Aktifkan di area kerja. Jeda sebelum masuk mess, masjid, atau ruang privat. Jeda otomatis 12.00–13.00 WITA.</p>
-      <strong role="status">{message}</strong>
+    <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
+      <p>Hanya parkir internal sisi jauh dari gerbang. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berhenti saat meninggalkan Beranda atau jeda shift.</p>
+      <strong role="status">{message || (info.seconds > 0 && !info.plan ? 'Zona belum tersedia.' : '')}</strong>
     </div>
     {sharing ? <button className="secondary" onClick={() => stop('Berbagi dihentikan.')}>Hentikan berbagi</button>
-      : info.seconds > 0 && <>
-          <button className="primary" onClick={() => start()}>Bagikan status radius</button>
-          {info.zones?.length > 0 && <button className="secondary" onClick={() => start(true)}>Bagikan posisi aktual</button>}
-        </>}
+      : info.seconds > 0 && info.plan && <button className="primary" onClick={start}>Mulai berbagi lokasi</button>}
   </section>;
 }
