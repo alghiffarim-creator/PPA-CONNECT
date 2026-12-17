@@ -1,0 +1,37 @@
+.wara,.wara-tabs {font-size:.9rem;color:var(--text);min-width:0}
+.wara-heading,.wara-tools,.wara-tabs,.wara-key {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wara-tabs {margin:0 0 14px}
+.wara-heading {justify-content:space-between;background:#123748;color:white;border-radius:16px;padding:16px 20px;margin-bottom:14px}
+.wara-heading b {color:#623402;background:#ffe1a0;border-radius:7px;padding:7px 12px;letter-spacing:1px}
+.wara strong,.wara small {display:block}
+.wara strong {font-size:1.04rem;margin:4px 0}
+.wara small {font-size:.8rem;font-weight:600;color:var(--muted)}
+.wara-heading small {color:#bdeadd}
+.wara-layout {display:grid;grid-template-columns:minmax(0,1.5fr) minmax(270px,1fr);align-items:start;gap:14px}
+.wara-pane,.wara-side,.wara-card,.wara-check {min-width:0}
+.wara-pane,.wara-card,.wara-check {background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.wara-card,.wara-check {padding:16px}
+.wara-side {display:grid;gap:12px}
+.wara-tools,.wara-key {padding:12px}
+.wara-key {font-size:.76rem;color:var(--muted)}
+.wara button,.wara-tabs button,.wara select,.wara input[type=text],.wara-check input {border:1px solid var(--line);padding:9px 12px;font:inherit;color:inherit;border-radius:10px;background:var(--panel);min-height:38px}
+.wara button,.wara-tabs button,.wara summary {cursor:pointer;font-weight:600;font-size:.82rem}
+.wara button[aria-pressed=true],.wara-tabs button[aria-pressed=true] {background:#00695c;color:white;border-color:#00695c}
+.wara button:hover,.wara-tabs button:hover {border-color:#148975}
+.wara button:disabled {opacity:.45;cursor:default}
+.wara-card .wara-tools {padding:12px 0 0}
+.wara p {font-size:.86rem;color:var(--muted);margin:8px 0 0;line-height:1.5}
+.wara label {display:grid;gap:6px;margin-top:15px;font-weight:600;font-size:.83rem}
+.wara select,.wara input {min-width:0;width:100%;accent-color:#00766a;box-sizing:border-box}
+.wara-samples {display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:14px}
+.wara-samples button {padding:8px}
+.wara-check button {margin-top:12px}
+.wara-map {display:block;width:100%;aspect-ratio:680/790;background:#f6f9fa;cursor:crosshair;touch-action:none;user-select:none}
+.wara-map [data-pin] {cursor:grab}
+.wara-wave {animation:waraWave 5s linear infinite}
+@keyframes waraWave {from {r:8px;opacity:.7} to {r:480px;opacity:0}}
+@media(prefers-reduced-motion:reduce){.wara-wave {display:none}}
+@media(max-width:1040px){.wara-layout{grid-template-columns:1fr}.wara-pane{max-width:640px;width:100%;justify-self:center}.wara-tools{gap:5px}.wara-tools button{padding:7px 9px}}
+.wara-pane {position:relative}
+.wara-pane::after {content:"DEMO";pointer-events:none;position:absolute;right:12px;bottom:54px;font-weight:750;font-size:.7rem;background:#123748;color:#fff;padding:4px 8px;border-radius:6px;letter-spacing:.08em}
+@media(max-width:560px){.wara-heading{padding:12px;gap:6px}.wara-heading small{max-width:205px}.wara-key{font-size:.71rem}}

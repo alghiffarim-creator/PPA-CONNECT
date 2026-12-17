@@ -2,6 +2,8 @@ import React, {useEffect, useRef, useState} from 'react';
 import {CalendarPlus, RefreshCw, MapPinOff} from 'lucide-react';
 import './radar.css';
 
+const WaraPreview = React.lazy(() => import('./WaraPreview.jsx'));
+
 const site = 'ppa-tanjung';
 const endpoint = '/api/admin/field/' + site;
 
@@ -27,7 +29,7 @@ function useRadarRead(path, auth, scope, refresh = 0) {
 export function useRadarAccess(user, token, auth) {
   const scope = user?.role === 'admin' && token ? token : null;
   const result = useRadarRead('/api/field/me/radar-access', auth, scope);
-  return Boolean(result?.data?.sites?.includes(site));
+  return (result?.data?.sites || []).filter(id => id === site || id === 'wara-preview');
 }
 
 const tones = {'Terjadwal': '#4088df', 'Dalam shift': '#1aaf88', 'Istirahat': '#d99825', 'Selesai': '#8191a6'};
@@ -129,7 +131,38 @@ function RadiusStatus({person, sent}) {
   return <p className={fresh ? 'radius-valid' : ''}>{fresh ? 'HP melaporkan dalam radius 153 m' : 'Status radius belum tersedia'}</p>;
 }
 
-export function RadarPage({auth, users}) {
+export function RadarPage({auth, users, access}) {
+  const [preview, setPreview] = useState(false);
+  const tanjung = access.includes(site);
+  const wara = access.includes('wara-preview');
+  const demo = wara && (preview || !tanjung);
+  return <>
+    {tanjung && wara && <div className="wara-tabs" role="group" aria-label="Tampilan radar">
+      <button aria-pressed={!demo} onClick={() => setPreview(false)}>PPA Tanjung</button>
+      <button aria-pressed={demo} onClick={() => setPreview(true)}>Pratinjau Wara · DEMO</button>
+    </div>}
+    {demo ? <DemoPlan auth={auth}/> : tanjung && <TanjungPage auth={auth} users={users}/>}
+  </>;
+}
+
+function DemoPlan({auth}) {
+  const path = '/api/admin/field/wara-preview/plan';
+  const [version, refresh] = useState(0);
+  const result = useRadarRead(path, auth, path, version);
+  useEffect(() => {
+    const recheck = () => refresh(n => n + 1);
+    const timer = setInterval(recheck, 45000);
+    window.addEventListener('focus', recheck);
+    return () => {clearInterval(timer); window.removeEventListener('focus', recheck);};
+  }, []);
+  if (!result) return <p role="status">Memuat pratinjau Wara…</p>;
+  if (!result.data?.demo) return <p role="alert">Pratinjau tidak tersedia. Periksa akses Wara.</p>;
+  return <React.Suspense fallback={<p role="status">Memuat editor Wara…</p>}>
+    <WaraPreview plan={result.data}/>
+  </React.Suspense>;
+}
+
+function TanjungPage({auth, users}) {
   const [day, setDay] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [query, search] = useState('');

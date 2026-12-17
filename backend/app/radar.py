@@ -1,6 +1,7 @@
 """Site-scoped field assignments and schematic site plan."""
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 from datetime import date, datetime, timedelta, timezone
@@ -29,10 +30,42 @@ def has_access(user):
     return hashlib.sha256(email.encode()).hexdigest() == RADAR_ADMIN_EMAIL_HASH
 
 
+WARA_PREVIEW = "wara-preview"
+
+
+def can_preview_wara(user):
+    # The named owner must be explicitly enabled. Additional site grants do not transfer.
+    if os.getenv("PPA_WARA_DEMO_OWNER") == "1" and has_access(user):
+        if hashlib.sha256(user.email.strip().lower().encode()).hexdigest() == RADAR_ADMIN_EMAIL_HASH:
+            return True
+    grants = os.getenv("PPA_WARA_PREVIEW_ADMIN_IDS", "")
+    return user.role == "admin" and str(user.id) in {item.strip() for item in grants.split(",")}
+
+
+@app.get("/api/admin/field/wara-preview/plan")
+def wara_preview(response: Response, user=Depends(admin_only)):
+    if not can_preview_wara(user):
+        raise HTTPException(403, "Akses pratinjau Wara diperlukan.")
+    response.headers["Cache-Control"] = "private, no-store"
+    assets = Path(__file__).parent / "assets"
+    plan = json.loads((assets / "wara-demo.json").read_text(encoding="utf-8"))
+    try:
+        lat, lon = map(float, os.getenv("PPA_WARA_REFERENCE", "").split(","))
+        if -90 <= lat <= 90 and -180 <= lon <= 180:
+            plan["projection"]["referenceLatLon"] = [lat, lon]
+    except ValueError:
+        pass
+    image = base64.b64encode((assets / "wara-base.svg").read_bytes()).decode("ascii")
+    return {**plan, "map": "data:image/svg+xml;base64," + image, "demo": True}
+
+
 @app.get("/api/field/me/radar-access")
 def radar_access(response: Response, user=Depends(current_user)):
     response.headers["Cache-Control"] = "private, no-store"
-    return {"sites": [SITE] if has_access(user) else []}
+    sites = [SITE] if has_access(user) else []
+    if can_preview_wara(user):
+        sites.append(WARA_PREVIEW)
+    return {"sites": sites}
 
 
 WITA = timezone(timedelta(hours=8))
