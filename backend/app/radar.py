@@ -69,6 +69,8 @@ def live_plan(response: Response, user=Depends(admin_only)):
     image = base64.b64encode((wara.ROOT / "wara-base.svg").read_bytes()).decode()
     return {"map": "data:image/svg+xml;base64," + image,
             "margin": wara.PLAN["margin"] if wara.PLAN else None,
+            "maxMargin": wara.PLAN["maxMargin"] if wara.PLAN else None,
+            "matrixXY1_to_NE_m": wara.PLAN["projection"]["matrixXY1_to_NE_m"] if wara.PLAN else None,
             "checkErrorsM": wara.PLAN["checkErrorsM"] if wara.PLAN else {},
             "fence": wara.PLAN["fence"] if wara.PLAN else []}
 

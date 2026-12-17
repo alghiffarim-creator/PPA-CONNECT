@@ -82,11 +82,16 @@ export function classify(xy,r,ring,plan) {
 export function locateWara({latitude,longitude,accuracy},plan) {
   if (!plan || plan.scope !== 'compound-v2' || ![latitude,longitude,accuracy].every(Number.isFinite)
       || accuracy <= 0 || accuracy > plan.maxAccuracy) return {status:'weak'};
-  const {projection, margin} = plan;
+  const {projection} = plan;
   const [lat,lon] = projection.referenceLatLon;
   const [m,n] = projection.metresPerDegreeLatLon;
   const north = (latitude-lat)*m, east = (longitude-lon)*n;
   const xy = fromLocal([north,east],projection);
-  const status = classify(xy,accuracy+margin,plan.fence,plan);
+  if (plan.policy !== 'local-rss-v1' || !plan.anchors?.length) return {status:'weak'};
+  const margin = Math.max(plan.margin,...plan.anchors.map(([x,y,error])=>{
+    const [n,e] = local([x,y],projection);
+    return Math.ceil(error)-Math.max(0,Math.hypot(north-n,east-e)-16)/10;
+  }));
+  const status = classify(xy,Math.hypot(accuracy,margin),plan.fence,plan);
   return status === 'inside' ? {status,position:{east,north,accuracy}} : {status};
 }

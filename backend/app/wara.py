@@ -20,11 +20,16 @@ def configure():
         return None
     data = json.loads((ROOT / "wara-demo.json").read_text())
     data["projection"]["referenceLatLon"] = [lat, lon]
-    data["maxAccuracy"] = 25
+    data["maxAccuracy"] = 30
     data["scope"] = "compound-v2"
     # Independent survey checks, separate from the four fitted controls.
     data["checkErrorsM"] = {"U1": 15.81, "U2": 2.87}
-    data["margin"] = math.ceil(max(data["projection"]["fitRMSEm"], *data["checkErrorsM"].values()))
+    data["margin"] = math.ceil(data["projection"]["fitRMSEm"])
+    data["maxMargin"] = math.ceil(max(data["checkErrorsM"].values()))
+    # Conservative local uplift near controls with residuals above the base margin.
+    data["anchors"] = [[178,150,12.09], [574,159,11.22], [149.16,660.92,8.48],
+                       [730.2,732.68,7.61], [345,425,15.81], [393.12,681.44,2.87]]
+    data["policy"] = "local-rss-v1"
     data["version"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
     return data
 
@@ -50,10 +55,19 @@ def relation(n, e, ring, radius):
     return 1 if inside else -1
 
 
+def margin_at(north, east):
+    margin = PLAN["margin"]
+    for x,y,error in PLAN["anchors"]:
+        distance = math.dist((north,east),local((x,y)))
+        margin = max(margin, math.ceil(error)-max(0, distance-16)/10)
+    return margin
+
+
 def approved_point(east, north, accuracy):
     if not PLAN or not (0 < accuracy <= PLAN["maxAccuracy"] and abs(east)<500 and abs(north)<500):
         return None
-    r = accuracy + PLAN["margin"]
+    margin = margin_at(north,east)
+    r = math.hypot(accuracy,margin)
     if relation(north,east,PLAN["fence"],r) != 1:
         return None
     if any(relation(north,east,z,r) != -1 for z in PLAN["privateAreas"]):
@@ -61,4 +75,4 @@ def approved_point(east, north, accuracy):
     (a,b),(c,d),(n,e) = PLAN["projection"]["matrixXY1_to_NE_m"]
     x = ((north-n)*d-(east-e)*c)/(a*d-b*c)
     y = (a*(east-e)-b*(north-n))/(a*d-b*c)
-    return dict(x=round(x,2), y=round(y,2), accuracy=math.ceil(accuracy), zone="Mess Wara")
+    return dict(x=round(x,2), y=round(y,2), accuracy=math.ceil(accuracy), margin=round(margin,1), radius=round(r,2), zone="Mess Wara · Perkiraan")

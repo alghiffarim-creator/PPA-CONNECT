@@ -2,7 +2,7 @@ import React, {useEffect, useRef, useState} from 'react';
 import {CalendarPlus, RefreshCw, MapPinOff} from 'lucide-react';
 import './radar.css';
 
-import {centroid} from './waraGeometry';
+import {centroid,local,fromLocal} from './waraGeometry';
 
 const site = 'mess-wara';
 const endpoint = '/api/admin/field/' + site;
@@ -97,6 +97,15 @@ function MapPanel({plan, people, sent, enabled}) {
   const active = people.filter(p => p.status === 'Dalam shift' && p.radius_seconds > elapsed);
   const visible = active.filter(p => enabled && p.position && p.position.age + elapsed < 45);
   const person = visible.find(p => p.id === selected);
+  const estimate = person?.position;
+  const outline = React.useMemo(()=>{
+    if (!estimate?.radius || !plan.matrixXY1_to_NE_m) return null;
+    const [north,east] = local([estimate.x,estimate.y],plan);
+    return Array.from({length:64},(_,i)=>{
+      const a=i*Math.PI/32;
+      return fromLocal([north+estimate.radius*Math.cos(a),east+estimate.radius*Math.sin(a)],plan);
+    }).join(' ');
+  },[estimate,plan]);
   return <section className="radar-map">
     <header><strong>Mess Adaro Wara</strong><div>
       <button disabled={zoom === 1} onClick={() => setZoom(zoom - .5)} aria-label="Perkecil">−</button>
@@ -105,8 +114,8 @@ function MapPanel({plan, people, sent, enabled}) {
     </div></header>
     <div className="radius-roster">
       <strong>{active.length} sesi aktif · {visible.length} pin terlihat</strong>
-      <p>{enabled ? 'Garis hijau mengikuti pagar. Pin disembunyikan di area privat dan jika akurasi GPS ditambah margin peta menyentuh batas.' : 'Konfigurasi zona belum tersedia.'}</p>
-      {enabled && plan.checkErrorsM && <details><summary>Margin peta {plan.margin} m</summary>
+      <p>{enabled ? 'Ketuk pin untuk melihat perkiraan jangkauan GPS. Pin disembunyikan bila lingkaran menyentuh pagar atau zona privat.' : 'Konfigurasi zona belum tersedia.'}</p>
+      {enabled && plan.checkErrorsM && <details><summary>Margin peta {plan.margin}–{plan.maxMargin} m</summary>
         <p>Selisih uji U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Selisih di lokasi lain bisa lebih besar.</p>
       </details>}
       {visible.map(p => <button key={p.id} onClick={()=>{select(p.id); viewport.current.querySelector('[data-shift="'+p.id+'"]')?.scrollIntoView({block:"nearest",inline:"nearest"});}} aria-pressed={p.id===selected}>{p.name}</button>)}
@@ -119,6 +128,7 @@ function MapPanel({plan, people, sent, enabled}) {
           <g clipPath="url(#wara-live-fence)">
             <circle className="live-wave" cx={cx} cy={cy} r="20" fill="none" stroke="#0d9488" strokeWidth="2"/>
             <polygon points={plan.fence.join(' ')} fill="#16b981" fillOpacity=".035" stroke="#007354" strokeWidth="2" strokeDasharray="6 3"/>
+            {outline && <polygon data-gps-range="" points={outline} fill="#0284c7" fillOpacity=".18" stroke="#0369a1" strokeWidth="2"/>}
           </g>
           <circle cx={cx} cy={cy} r="6" stroke="white" strokeWidth="2" fill="#ea681f"/>
         </svg>
@@ -129,7 +139,7 @@ function MapPanel({plan, people, sent, enabled}) {
       {person ? <div className="map-detail">
         <strong>{person.name} · {person.position.zone}</strong>
         <span>{person.assignment} · {person.start}–{person.end} WITA</span>
-        <span>Akurasi HP ±{person.position.accuracy} m · Margin peta {plan.margin} m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
+        <span>Akurasi HP ±{person.position.accuracy} m · Margin peta {estimate.margin} m · Radius perkiraan {Math.ceil(estimate.radius)} m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
         <button onClick={() => select(null)}>Tutup detail</button>
       </div> : visible.length ? <span>{visible.length} posisi · Ketuk penanda untuk detail</span>
       : <><MapPinOff size={16}/> Belum ada pin. Lihat status GPS di Penugasan lapangan.</>}

@@ -66,9 +66,12 @@ class Compound(unittest.TestCase):
             self.assertNotIn("position",status())
             for pt in ((444,402),(270,705),(406,538)):
                 self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],1))
-            self.assertIsNone(wara.approved_point(*wara.local(xy)[::-1],26))
-            self.assertEqual(plan["margin"],16)
+            self.assertIsNone(wara.approved_point(*wara.local(xy)[::-1],31))
+            self.assertEqual(plan["margin"],11)
+            self.assertEqual(wara.margin_at(*wara.local((345,425))),16)
+            self.assertEqual(wara.margin_at(*wara.local((393.12,681.44))),11)
+            self.assertIsNone(wara.approved_point(*wara.local((660,345))[::-1],40))
             for pt in [(501,366),(660,691)]:
-                self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],2))
-            for pt,acc in [((660,345),15),((420,645),2)]:
+                self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],12))
+            for pt,acc in [((660,345),28),((420,645),10),((660,691),5)]:
                 self.assertIsNotNone(wara.approved_point(*wara.local(pt)[::-1],acc))

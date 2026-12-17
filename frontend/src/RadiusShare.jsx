@@ -79,7 +79,7 @@ export function RadiusShare({auth, home}) {
   async function start() {
     const plan = info?.plan;
     if (plan?.scope !== 'compound-v2' || !window.confirm(
-      'Bagikan titik GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Detail area privat tidak dibagikan. Berbagi dilanjutkan otomatis setelah dua bacaan aman. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
+      'Bagikan perkiraan posisi GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Detail area privat tidak dibagikan. Berbagi dilanjutkan otomatis setelah dua bacaan aman. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
     )) return;
     if (session.current || document.hidden || !info?.seconds) return;
     if (!navigator.geolocation || !window.isSecureContext) {
@@ -123,11 +123,11 @@ export function RadiusShare({auth, home}) {
         const reason = reading.status === 'weak' ? 'Menunggu GPS lebih akurat'
           : reading.status === 'edge' ? 'Terlalu dekat batas pagar'
           : 'Area privat atau terlalu dekat batasnya';
-        setMessage(reason+' · GPS '+quality+' · margin peta '+plan.margin+' m. Pin disembunyikan. Mencoba lagi otomatis.');
+        setMessage(reason+' · GPS '+quality+' · margin peta '+plan.margin+'–'+plan.maxMargin+' m. Pin disembunyikan. Mencoba lagi otomatis.');
       }
       // An unsafe reading supersedes even an in-flight update. The server enforces sequence order.
-      if (valid && (run.pending || (!run.masked && now-run.last < 12000))) return;
-      if (!valid && run.masked && now-run.last < 12000) return;
+      if (valid && (run.pending || (!run.masked && now-run.last < 10500))) return;
+      if (!valid && run.masked && now-run.last < 10500) return;
       run.masked = !valid;
       run.last = now;
       const sequence = ++run.sequence;
@@ -162,7 +162,7 @@ export function RadiusShare({auth, home}) {
       if (session.current !== run) return;
       run.key = result.key;
       limit(result.seconds, sent);
-      run.interval = setInterval(watch, 15000);
+      run.interval = setInterval(watch, 12500);
       watch();
     } catch {fail();}
   }
