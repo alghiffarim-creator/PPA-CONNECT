@@ -88,7 +88,10 @@ class GuardMiddleware:
         # Cap both Content-Length and actual streamed request bytes. Pre-read only
         # write requests into a bounded buffer; no unbounded multipart spooling.
         if scope.get('method') in ('POST', 'PUT', 'PATCH', 'DELETE'):
+            if path.startswith('/api/') and headers.get('sec-fetch-site') == 'cross-site':
+                return await JSONResponse({'detail': 'Permintaan lintas situs ditolak'}, 403)(scope, receive, send)
             limit = MAX_REQUEST if path in ('/api/messages/attachment', '/api/company/files', '/api/workspace/moments', '/api/workspace/news-with-photo') else 2 * 1024 * 1024
+            if path == '/api/sealed/send': limit = 16 * 1024 * 1024
             if path == '/api/auth/login': limit = 8192
             try:
                 if int(headers.get('content-length', '0')) > limit:
@@ -121,8 +124,9 @@ class GuardMiddleware:
                 h['X-Content-Type-Options'] = 'nosniff'
                 h['X-Frame-Options'] = 'DENY'
                 h['Referrer-Policy'] = 'no-referrer'
-                h['Permissions-Policy'] = 'camera=(self), microphone=(self), geolocation=()'
+                h['Permissions-Policy'] = 'camera=(self), microphone=(self), geolocation=(self)'
                 if path.startswith('/api/'):
                     h['Cache-Control'] = 'private, no-store'
+                    h['Cross-Origin-Resource-Policy'] = 'same-origin'
             await send(message)
         return await self.app(scope, receive, secure_send)

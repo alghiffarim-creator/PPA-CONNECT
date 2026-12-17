@@ -1,0 +1,76 @@
+PPA CONNECT  |  BACKUP MANAGER 1.0  |  WINDOWS 10/11 x64
+
+Paket khusus operator yang berwenang untuk Postgres produksi PPA CONNECT.
+Perangkat lunak ini belum ditandatangani dengan sertifikat penerbit.
+Periksa sumber dan hash unduhan. Ikuti kebijakan TI, jangan mematikan proteksi.
+Tidak ada token atau kata sandi di dalam paket.
+
+MULAI
+1. Ekstrak ZIP ke folder privat dan buka PPA-Backup.exe.
+2. Pilih Mulai otomatis lalu konfirmasi. Login Railway lewat browser.
+   Jika terminal meminta kunci SSH, pilih atau daftarkan kunci milik sendiri
+   melalui petunjuk resmi Railway. Jangan bagikan token atau private key.
+   Diperlukan akses SSH ke Postgres dan Windows OpenSSH Client.
+3. Tunggu sampai ada baris TERVERIFIKASI dan status Jadwal terdaftar.
+   Tombol Backup sekarang menjalankan satu backup sewaktu-waktu.
+4. Pilih Ekspor kunci. Simpan PPA-Recovery-Key.txt di USB terenkripsi
+   terpisah. File tersebut kunci rahasia dalam format age, dapat membuka
+   seluruh arsip. Jangan kirim via chat, email, atau ke folder backup.
+   Coba pemulihan sebelum bergantung pada backup.
+5. Buka arsip untuk menemukan file .dump.age. Salin arsip terenkripsi
+   ke media lain sesuai kebijakan perusahaan. Cek ruang disk rutin.
+   Tidak ada upload otomatis ke pihak ketiga dan tidak ada rotasi hapus.
+
+JADWAL
+Task Scheduler menjalankan salinan lokal pada 15.00 UTC (23.00 WITA).
+Aplikasi boleh ditutup. Laptop perlu menyala, terhubung, akun Windows
+tetap login dan Railway CLI serta SSH harus berfungsi tanpa interaksi.
+Task meminta Windows mengejar jadwal terlewat bila memungkinkan dan mencoba
+ulang dua kali dengan jarak 15 menit bila gagal. Periksa riwayat keesokan hari.
+Untuk mematikan tugas, pilih Matikan jadwal. Tidak menghapus backup.
+Paket tidak membeli layanan atau mengubah paket. Komputasi dan transfer
+tetap mengikuti batas dan tarif Railway.
+
+LOKASI
+%LOCALAPPDATA%\PPA Backup\Arsip
+%LOCALAPPDATA%\PPA Backup\riwayat.txt
+%LOCALAPPDATA%\PPA Backup\key.dpapi
+DPAPI mengikat kunci ke akun Windows. Jangan hapus folder ini.
+Aplikasi dan Railway CLI 5.89.3 juga disalin ke folder privat tersebut.
+Jaga akun laptop, data login Railway CLI, agen SSH, dan cadangan kunci.
+
+CAKUPAN
+Jalur SSH privat ke layanan Postgres yang ditentukan di kode. pg_dump
+format custom, satu database, termasuk objek bila disimpan di PostgreSQL.
+Tidak termasuk bucket eksternal, file lokal server, peran cluster, variabel
+Railway, kunci sesi aplikasi, atau kunci chat pribadi di perangkat pengguna.
+Simpan konfigurasi pemulihan secara terpisah dalam pengelola rahasia tim.
+Proses mengenkripsi aliran langsung dengan age X25519. Hasil akhir baru
+dipublikasikan setelah penanda sukses, exit sukses, autentikasi dekripsi,
+header PGDMP, serta SHA-256 data sumber dan hasil dekripsi cocok.
+Periksa arsip menguji autentikasi lokal. Uji restore tetap diperlukan.
+
+PEMULIHAN OLEH OPERATOR
+Gunakan komputer tepercaya, volume terenkripsi, age resmi dari age-encryption.org
+dan PostgreSQL client setara atau lebih baru dari server sumber.
+Buat database uji kosong bernama ppa_restore di PostgreSQL LOKAL.
+Di folder privat, sesuaikan nama dan lokasi file lalu jalankan di PowerShell.
+
+age.exe -d -i E:\PPA-Recovery-Key.txt -o uji.dump PPA-NAMA.dump.age
+pg_restore.exe --list uji.dump
+pg_restore.exe --exit-on-error --single-transaction --no-owner --no-privileges -h 127.0.0.1 -U postgres -d ppa_restore uji.dump
+
+Berhenti bila ada kesalahan. Jangan gunakan tujuan produksi. File uji.dump
+berisi data terbuka. Tangani sesuai prosedur pemusnahan data internal.
+Validasi data, lampiran, izin, dan login di tempat terisolasi.
+
+BILA GAGAL
+Pastikan SSH Client tersedia di Windows Optional Features. Jika login
+kedaluwarsa, ulangi Mulai otomatis. Jika key SSH memakai passphrase,
+pastikan agen SSH tepercaya sudah membukanya untuk sesi Windows tersebut.
+Jika layanan menolak SSH, pg_dump tidak ada, akses Postgres lokal pada
+port 5432 berbeda, atau kebijakan TI melarang tugas, hubungi admin.
+Jangan membuka port publik. Panduan https://docs.railway.com/cli/ssh
+Tidak ada tes pada laptop Windows atau produksi. Pengujian mesin backup
+memakai PostgreSQL 16.2 lokal dengan data sintetis. Jalur pengujian lokal
+menggunakan soket PostgreSQL sebagai pengganti SSH.

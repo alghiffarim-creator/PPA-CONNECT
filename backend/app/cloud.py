@@ -59,7 +59,8 @@ class RenderEdge:
             if msg['type']=='http.response.start':
                 h=MutableHeaders(scope=msg)
                 h['Strict-Transport-Security']='max-age=31536000'
-                if 'Content-Security-Policy' not in h:h['Content-Security-Policy']=("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' wss://"+host+"; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+                wasm = " 'wasm-unsafe-eval'" if os.getenv("PPA_SEALED_CHAT") == "1" else ""
+                if 'Content-Security-Policy' not in h:h['Content-Security-Policy']=("default-src 'self'; script-src 'self'"+wasm+"; script-src-attr 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' wss://"+host+"; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
                 if scope.get('path') in ('/','/index.html','/sw.js','/manifest.webmanifest'):h['Cache-Control']='no-store'
                 if scope.get('path')=='/sw.js':h['Service-Worker-Allowed']='/'
             await send(msg)

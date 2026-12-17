@@ -19,3 +19,5 @@
 **/tests
 **/restore_backup.py
 **/*.zip
+
+**/*.dump.gpg

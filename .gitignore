@@ -36,3 +36,6 @@ company_uploads/
 *.zip
 .env.local
 **/node_modules/
+
+# Encrypted PostgreSQL export
+*.dump.gpg
