@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from fastapi.testclient import TestClient
 from test_messaging import app
-from app.calls import CallLink
+from app.calls import CallLink, CallSeat
 from app.main import SessionLocal, CallRecord
 
 
@@ -37,7 +37,7 @@ class SignalingTest(unittest.TestCase):
     def sync(self, who, code=200, **extra):
         data = dict(endpoint=who*32, revision=1, media='off')
         data.update(extra)
-        r = self.c.post(self.path+'/sync', headers=getattr(self, who+'h'), json=data)
+        r = self.c.post(self.path+'/exchange', headers=getattr(self, who+'h'), json=data)
         self.assertEqual(r.status_code, code, r.text)
         return r.json()
 
@@ -45,9 +45,10 @@ class SignalingTest(unittest.TestCase):
         self.assertEqual(self.c.post('/api/calls', headers=self.ah, json=self.offer).json()['id'], self.id)
         self.assertIsNone(self.c.get('/api/calls/incoming', headers=self.oh).json())
         self.assertNotIn('offer', self.c.get('/api/calls/incoming', headers=self.bh).json())
-        self.assertEqual(self.c.post(self.path+'/sync', json={}).status_code, 401)
+        self.assertEqual(self.c.post(self.path+'/exchange', json={}).status_code, 401)
         self.sync('o', 404, endpoint='d'*32)
         self.sync('b', 409)
+        self.assertEqual(self.c.post(self.path+'/sync', headers=self.bh, json={}).status_code, 409)
         self.sync('a', 422, candidates=[{'candidate':'bad'}])
         cand = dict(candidate='candidate:1 1 udp 1 192.0.2.1 4000 typ host', sdpMid='0')
         for _ in range(2):
@@ -80,7 +81,7 @@ class SignalingTest(unittest.TestCase):
         self.sync('b', 409, endpoint=losing_key)
         self.assertEqual(self.c.post(self.path+'/end', headers=self.bh, json={'endpoint':losing_key}).status_code, 409)
         with SessionLocal() as db:
-            db.get(CallLink, self.id).callee_seen = int(time.time())-80
+            db.get(CallSeat, self.b).last_seen = int(time.time())-80
             db.commit()
         self.assertEqual(self.sync('a')['state'], 'ended')
         with SessionLocal() as db:

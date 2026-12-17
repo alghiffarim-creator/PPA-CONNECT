@@ -58,6 +58,34 @@ Blueprint mengisi PPA_MODE, PPA_STORAGE_BUCKET dan SECRET_KEY otomatis. Jika set
 
 Jika ada layanan STUN/TURN yang disetujui IT, set `PPA_STUN_URLS` (contoh bentuk `stun:host:3478`), `PPA_TURN_URLS` (misalnya `turns:host:5349`), `PPA_TURN_SECRET` (secret REST coturn yang kuat dan sama pada server TURN, min. 32 karakter). Backend memberikan kredensial berumur 1 jam kepada pengguna yang terautentikasi. TURN harus benar-benar dikonfigurasi dan diuji; jangan memakai server gratis acak atau memasukkan kredensial TURN ke frontend. Tanpa TURN panggilan lintas NAT bisa gagal. STUN/TURN pihak ketiga melihat alamat jaringan klien; gunakan yang disetujui perusahaan.
 
+### Rilis perubahan panggilan
+
+1. Deploy revisi frontend dan backend bersama ke staging melalui Dockerfile yang sudah tersedia. Pertahankan basis data dan secret aplikasi. Saat startup, SQLAlchemy membuat tabel tambahan `call_signals`, `call_seats` dan `call_links`. Akun basis data aplikasi memerlukan izin membuat tabel dan indeks.
+2. Gunakan HTTPS tepercaya. Untuk coturn, konfigurasikan autentikasi REST dengan shared secret yang sama di backend. Sediakan URL UDP dan TCP/TLS sesuai jaringan pengguna, pisahkan beberapa URL dengan koma. Buka port listener dan rentang relay pada firewall host TURN. Lisensi coturn gratis. Host publik, trafik relay, dan layanan TURN terkelola dapat menimbulkan biaya.
+3. Pada staging, masuk dengan dua akun di dua perangkat. Uji suara dan video dua arah melalui Wi-Fi yang sama, lalu ulangi dengan satu perangkat di jaringan seluler. Periksa candidate pair terpilih di diagnostik WebRTC. Uji jaringan yang memerlukan relay dan pastikan kandidat bertipe `relay`.
+4. Hadapkan kartu bertulisan ke kamera depan dan belakang. Baca tulisan di pratinjau lokal, video utama lawan bicara, jendela mengambang, dan layar penuh. Uji mute, kamera nonaktif, berbagi layar, minimalkan dan buka halaman lain, berpindah jaringan, lalu tutup salah satu tab. Pastikan kedua perangkat dapat memanggil lagi dan indikator kamera/mikrofon padam.
+5. Catat perangkat, browser, jaringan, hasil tiap arah, serta hasil pemulihan sebelum mempromosikan revisi yang diuji ke produksi. Untuk rollback, deploy kembali revisi sebelumnya dan pertahankan tabel tambahan.
+
+### Konfigurasi dan pemeriksaan sebelum produksi
+
+- Tetap gunakan satu worker. Pastikan proxy melewatkan koneksi WSS ke `/ws`, mempertahankan host serta protokol HTTPS, dan tidak menyimpan cache respons `/api/calls`. Selesaikan panggilan aktif sebelum pembaruan. Muat ulang semua tab pada kedua perangkat setelah deploy. Dua klien lama masih dapat memakai `/sync`. Klien baru memakai `/exchange` dengan identitas per tab dan revisi ICE. Jangan mengandalkan interoperabilitas antarversi selama rilis.
+- Aplikasi tidak menggunakan Google Drive untuk signaling. WebSocket hanya memberi tahu peserta bahwa ada perubahan. API HTTPS tetap menyinkronkan status jika notifikasi tidak tiba. Saat panggilan berakhir, backend menghapus SDP, kandidat dan reservasi kedua peserta. Sesi baru menggunakan batas 90 detik untuk dering dan 75 detik tanpa heartbeat salah satu peserta. Tab yang dibekukan OS dapat melewati batas ini. Riwayat menghitung waktu sejak diterima, sedangkan timer layar mulai ketika media tersambung.
+- Pada host coturn tersendiri, gunakan `use-auth-secret`, `static-auth-secret`, realm, alamat publik serta sertifikat TLS sesuai domain. Sinkronkan jam server, batasi kuota dan pemakaian bandwidth, serta blokir tujuan relay ke loopback dan jaringan privat yang tidak diperlukan. Jangan simpan secret di Git, variabel Vite, log, atau tangkapan layar. Sesuaikan contoh berikut dengan host milik organisasi.
+
+```ini
+PPA_STUN_URLS=stun:turn.example.org:3478
+PPA_TURN_URLS=turn:turn.example.org:3478?transport=udp,turn:turn.example.org:3478?transport=tcp,turns:turn.example.org:5349?transport=tcp
+```
+
+Simpan `PPA_TURN_SECRET` di pengelola secret backend. Cocokkan dengan coturn. Periksa `turn_configured` dari sesi sah di `GET /api/calls/ice-config`. Nilai benar hanya menunjukkan konfigurasi terbaca. Pastikan byte RTP masuk dan keluar bertambah dan kandidat terpilih benar-benar memakai relay ketika UDP langsung terhalang. Jangan menyalin respons berisi kredensial. Render Web Service untuk aplikasi tidak menyertakan relay TURN.
+
+### Uji ulang
+
+1. Gunakan lingkungan Python backend dengan dependensi proyek dan `httpx`. Di direktori `backend`, jalankan `python -m unittest discover -s tests`.
+2. Di direktori `frontend`, jalankan `npm ci`, `npm run build`, lalu `bash tests/run.sh` untuk regresi chat. Sediakan Playwright untuk Node, Chromium, OpenSSL, curl, dan arahkan `PYTHON` ke interpreter backend. Skrip pengujian memakai akun fiktif dan SQLite sementara.
+3. Jalankan `bash tests/run-calls.sh`. Uji ini memakai dua konteks Chromium, HTTPS lokal, sumber audio simulasi dan video bertulisan. Tentukan `CHROMIUM` bila letaknya berbeda dari `/usr/bin/chromium`. Jika browser membatasi UDP langsung, gunakan TURN TCP untuk pengujian. Dengan konfigurasi TURN uji yang berfungsi, jalankan `TEST_RESTART=1 bash tests/run-calls.sh` untuk menahan kandidat pada dua generasi ICE dan menguji pemulihan melalui relay. Gunakan kredensial khusus pengujian.
+4. Lakukan uji perangkat di atas termasuk Safari iOS, Chrome Android, pindah Wi-Fi ke seluler, penolakan izin, dan dua tab yang menjawab serentak. Uji juga audio setelah layar terkunci dan panggilan lebih dari sejam. Konfirmasi biaya, kuota dan perizinan sebelum merilis. Setelah lolos, gabungkan revisi teruji dan pilih **Manual Deploy** pada layanan Render yang sudah ada. Cek `/api/health`, login, push dan panggilan ulang.
+
 ## 5. Backup dan migrasi
 
 Cloud beta baru; tidak ada migrasi otomatis SQLite. Pertahankan backup offline database lokal, uploads, dan server secrets. Backup terenkripsi SQLite lama masih hanya untuk lokal; cloud UI tidak menyediakan dump PostgreSQL. Sebelum data nyata: siapkan backup PostgreSQL dan semua objek Neon dengan kebijakan penyimpanan/restore sesuai IT, uji restore, rencanakan migrasi data yang terkontrol termasuk MFA keys, revoke sessions dan re-subscribe Web Push. Jangan upload data nyata ke repo. Antivirus ClamAV belum dipasang di image; validasi tipe file masih aktif, tetapi bukan pengganti scanner malware. Jangan gunakan beta ini untuk informasi perusahaan rahasia.

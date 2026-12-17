@@ -1,11 +1,14 @@
 """Authenticated HTTP snapshots. WebSocket hints never contain SDP or ICE."""
+import asyncio
 import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import time
+from contextlib import suppress
 from functools import wraps
 from threading import RLock
 
@@ -13,10 +16,33 @@ from fastapi import BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import Column, Integer, String, Text, and_, or_
 from sqlalchemy.orm import Session, aliased
+from sqlalchemy.exc import IntegrityError
 
-from .main import (Base, CallRecord, CallTiming, User, actions, app, broadcast,
+from .main import (Base, CallRecord, CallTiming, SessionLocal, User, actions, app, broadcast,
                    check_recipient, current_user, db_session, enforce_limit,
                    engine, push_call)
+
+
+class CallSeat(Base):
+    __tablename__ = 'call_seats'
+    user_id = Column(Integer, primary_key=True)
+    call_id = Column(Integer, nullable=False, index=True)
+    last_seen = Column(Integer, nullable=True)
+
+
+class CallSignal(Base):
+    __tablename__ = 'call_signals'
+    id = Column(Integer, primary_key=True)
+    call_id = Column(Integer, nullable=False, index=True)
+    sender = Column(Integer, nullable=False)
+    nonce = Column(String(64), nullable=False)
+    body = Column(Text, nullable=False)
+
+
+class SignalBatch(BaseModel):
+    need_answer: bool = False
+    cursor: int = 0
+    events: list[dict] = Field(default_factory=list, max_length=32)
 
 
 class CallLink(Base):
@@ -25,8 +51,6 @@ class CallLink(Base):
     call_id = Column(Integer, primary_key=True)
     caller = Column(String(64))
     callee = Column(String(64))
-    caller_seen = Column(Integer)
-    callee_seen = Column(Integer)
     revision = Column(Integer, default=1)
     caller_ice = Column(Text, default='[]')
     callee_ice = Column(Text, default='[]')
@@ -45,6 +69,7 @@ class Endpoint(BaseModel):
 
 
 class CallAnswer(Endpoint):
+    heartbeat: bool = False
     sdp: str = Field(max_length=100000)
 
 
@@ -87,18 +112,59 @@ def serialized(fn):
     return guarded
 
 
-def expire_calls(db):
+def expire_calls(db, cid=None):
     now = int(time.time())
-    expired = db.query(CallRecord).outerjoin(CallLink, CallRecord.id == CallLink.call_id).filter(or_(
-        and_(CallRecord.state == 'ringing', CallRecord.created < now - 90),
-        and_(CallRecord.state == 'accepted', or_(
-            CallLink.caller_seen < now - 75, CallLink.callee_seen < now - 75,
-            CallRecord.updated < now - 7200)),
-    )).with_for_update(of=CallRecord).all()
+    stale = db.query(CallSeat.call_id).filter(CallSeat.last_seen < now - 75)
+    records = db.query(CallRecord)
+    if cid is not None:
+        records = records.filter(CallRecord.id == cid)
+    expired = records.filter(
+        CallRecord.state.in_(['ringing', 'accepted']),
+        or_(and_(CallRecord.state == 'ringing', CallRecord.created < now - 90),
+            CallRecord.id.in_(stale), CallRecord.updated < now - 7200)
+    ).order_by(CallRecord.id).with_for_update().all()
     for c in expired:
         finish_call(db, c, 'missed' if c.state == 'ringing' else 'ended', now)
     if expired:
         db.commit()
+
+
+@serialized
+def sweep():
+    with SessionLocal() as db:
+        expire_calls(db)
+        return db.query(CallRecord.id).filter(CallRecord.state.in_(['ringing', 'accepted'])).first()
+
+
+async def cleanup_calls(event):
+    # Keep checking after both browsers disappear. Sleep without DB traffic
+    # while there are no active calls (important for serverless PostgreSQL).
+    while True:
+        event.clear()
+        try:
+            if not await asyncio.to_thread(sweep):
+                await event.wait()
+                continue
+        except Exception:
+            logging.getLogger('uvicorn.error').warning('Call expiry check unavailable')
+        await asyncio.sleep(15)
+
+
+@app.on_event('startup')
+async def start_call_cleanup():
+    app.state.calls_changed = asyncio.Event()
+    app.state.call_cleanup = asyncio.create_task(cleanup_calls(app.state.calls_changed))
+
+
+@app.on_event('shutdown')
+async def stop_call_cleanup():
+    app.state.call_cleanup.cancel()
+    with suppress(asyncio.CancelledError):
+        await app.state.call_cleanup
+
+
+async def wake_cleanup():
+    app.state.calls_changed.set()
 
 
 def call_access(db, uid, cid):
@@ -167,7 +233,8 @@ def finish_call(db, c, outcome, now):
         db.add(timing)
     timing.finished, timing.outcome = now, outcome
     c.state, c.offer, c.answer, c.updated = 'ended', None, None, now
-    db.query(CallLink).filter_by(call_id=c.id).delete()
+    for model in (CallLink, CallSeat, CallSignal):
+        db.query(model).filter_by(call_id=c.id).delete()
 
 
 @app.get('/api/calls')
@@ -188,8 +255,8 @@ def calls_list(db: Session = Depends(db_session), user: User = Depends(current_u
 @serialized
 def incoming(db: Session = Depends(db_session), user: User = Depends(current_user)):
     c = db.query(CallRecord).filter_by(callee_id=user.id, state='ringing').first()
-    if c and c.created < time.time() - 90:
-        expire_calls(db)
+    if c and c.created < int(time.time()) - 90:
+        expire_calls(db, c.id)
         return None
     return call_dict(db, c) if c else None
 
@@ -217,11 +284,19 @@ def calls_create(data: CallIn, background: BackgroundTasks,
                    state='ringing', offer=data.sdp, created=now, updated=now)
     db.add(c)
     db.flush()
-    db.add(CallLink(call_id=c.id, caller=data.key(), caller_seen=now if data.endpoint else None,
+    db.add(CallLink(call_id=c.id, caller=data.key(),
                     caller_media='camera' if c.kind == 'video' else 'off'))
+    for uid in sorted(ids):
+        leased = uid == user.id and (data.endpoint or data.heartbeat)
+        db.add(CallSeat(user_id=uid, call_id=c.id, last_seen=now if leased else None))
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, 'Salah satu pengguna sedang dalam panggilan')
+    background.add_task(wake_cleanup)
     hint(background, c)
     background.add_task(push_call, c.id)
-    db.flush()
     result = call_dict(db, c, True)
     db.commit()
     return result
@@ -230,7 +305,7 @@ def calls_create(data: CallIn, background: BackgroundTasks,
 @app.get('/api/calls/{cid}')
 @serialized
 def calls_get(cid: int, db: Session = Depends(db_session), user: User = Depends(current_user)):
-    expire_calls(db)
+    expire_calls(db, cid)
     c = call_access(db, user.id, cid)
     link = db.get(CallLink, cid)
     # Other signed-in tabs only need status after a new client takes ownership.
@@ -242,7 +317,7 @@ def calls_get(cid: int, db: Session = Depends(db_session), user: User = Depends(
 @serialized
 def calls_accept(cid: int, data: CallAnswer, background: BackgroundTasks,
                  db: Session = Depends(db_session), user: User = Depends(current_user)):
-    expire_calls(db)
+    expire_calls(db, cid)
     c = call_access(db, user.id, cid)
     link = db.get(CallLink, cid)
     if (user.id == c.callee_id and c.state == 'accepted' and data.endpoint
@@ -259,7 +334,12 @@ def calls_accept(cid: int, data: CallAnswer, background: BackgroundTasks,
         db.add(link)
     if data.endpoint:
         link.callee = data.key()
-        link.callee_seen = c.updated
+    if data.endpoint or data.heartbeat:
+        seat = db.get(CallSeat, user.id)
+        if seat and seat.call_id == cid:
+            seat.last_seen = c.updated
+        else:
+            db.add(CallSeat(user_id=user.id, call_id=cid, last_seen=c.updated))
     link.callee_media = 'camera' if c.kind == 'video' else 'off'
     db.add(CallTiming(call_id=cid, accepted=c.updated))
     hint(background, c)
@@ -288,12 +368,12 @@ def calls_end(cid: int, background: BackgroundTasks, data: Endpoint | None = Non
     return {'ok': True}
 
 
-@app.post('/api/calls/{cid}/sync')
+@app.post('/api/calls/{cid}/exchange')
 @serialized
 def exchange(cid: int, data: Exchange, background: BackgroundTasks,
              db: Session = Depends(db_session), user: User = Depends(current_user)):
     enforce_limit(actions, (user.id, 'call_sync'), 240, 60)
-    expire_calls(db)
+    expire_calls(db, cid)
     c = call_access(db, user.id, cid)
     if c.state == 'ended':
         return {'state': 'ended', 'outcome': db.get(CallTiming, cid).outcome}
@@ -304,8 +384,11 @@ def exchange(cid: int, data: Exchange, background: BackgroundTasks,
         raise HTTPException(409, 'Panggilan tidak aktif pada perangkat ini')
     now = int(time.time())
     changed = False
-    if now - getattr(link, me + '_seen') >= 8:
-        setattr(link, me + '_seen', now)
+    seat = db.get(CallSeat, user.id)
+    if not seat or seat.call_id != cid:
+        raise HTTPException(409, 'Sesi panggilan tidak aktif')
+    if now - (seat.last_seen or 0) >= 8:
+        seat.last_seen = now
         c.updated = now
 
     # Only the original caller may offer. Replaying a lost HTTP response
@@ -352,5 +435,55 @@ def exchange(cid: int, data: Exchange, background: BackgroundTasks,
                   restart=bool(caller and link.restart),
                   candidates=remote[0 if stale else data.offset:],
                   sdp=(c.answer if caller else c.offer) if stale or data.need_sdp else None)
+    db.commit()
+    return result
+
+
+# Compatibility for clients of the original cursor-based signaling API.
+# A legacy tab must never inject events into an endpoint-bound session.
+@app.post('/api/calls/{cid}/sync')
+@serialized
+def call_sync(cid: int, data: SignalBatch, db: Session = Depends(db_session),
+              user: User = Depends(current_user)):
+    enforce_limit(actions, (user.id, 'call_sync'), 180, 60)
+    expire_calls(db, cid)
+    c = call_access(db, user.id, cid)
+    if c.state == 'ended':
+        return {'state': 'ended', 'events': []}
+    link = db.get(CallLink, cid)
+    if link and (link.caller or link.callee):
+        raise HTTPException(409, 'Muat ulang PPA CONNECT untuk menggunakan versi panggilan terbaru')
+    if data.cursor < 0:
+        raise HTTPException(400, 'Posisi sinyal tidak valid')
+    seat = db.get(CallSeat, user.id)
+    c.updated = int(time.time())
+    if seat and seat.call_id == cid:
+        seat.last_seen = c.updated
+    seen = set()
+    for event in data.events:
+        nonce, kind, value = event.get('nonce'), event.get('type'), event.get('value')
+        body = json.dumps(event)
+        if not isinstance(nonce, str) or not 1 <= len(nonce) <= 64 or len(body) > 110000:
+            raise HTTPException(400, 'Sinyal tidak valid')
+        if kind in ('offer', 'answer'):
+            if (kind == 'offer') != (user.id == c.caller_id):
+                raise HTTPException(403, 'Peran signaling tidak sesuai')
+            if not isinstance(value, str) or not value.startswith('v=0'):
+                raise HTTPException(400, 'SDP tidak valid')
+        elif kind == 'ice':
+            if not isinstance(value, dict) or not isinstance(value.get('candidate'), str) or len(body) > 8192:
+                raise HTTPException(400, 'Kandidat ICE tidak valid')
+        elif kind not in ('camera', 'restart') or not isinstance(value, bool):
+            raise HTTPException(400, 'Status media tidak valid')
+        if nonce in seen or db.query(CallSignal.id).filter_by(call_id=cid, sender=user.id, nonce=nonce).first():
+            continue
+        seen.add(nonce)
+        db.add(CallSignal(call_id=cid, sender=user.id, nonce=nonce, body=body))
+    if seen and len(seen) + db.query(CallSignal.id).filter_by(call_id=cid).count() > 4096:
+        raise HTTPException(429, 'Batas sinyal panggilan tercapai')
+    events = db.query(CallSignal).filter(CallSignal.call_id == cid, CallSignal.sender != user.id,
+        CallSignal.id > data.cursor).order_by(CallSignal.id).limit(64)
+    result = dict(state=c.state, answer=c.answer if user.id == c.caller_id and data.need_answer else None,
+                  events=[dict(id=e.id, event=json.loads(e.body)) for e in events])
     db.commit()
     return result
