@@ -66,3 +66,9 @@
 }
 @keyframes wara-live-scan{from{r:10px;opacity:.9}to{r:455px;opacity:0}}
 @media(max-width:760px){.radar-layout .radar-map{grid-row:1}}
+.location-strip{display:flex;align-items:center;gap:9px;flex:none;padding:7px 14px;background:var(--accent-soft);color:var(--fg);border-bottom:1px solid var(--line);font-size:13px;line-height:1.35}
+.location-strip>svg{color:var(--accent);flex:none}
+.location-strip span{flex:1;min-width:0}
+.location-strip .secondary{font-size:12px;flex:none;padding:8px 10px;min-height:36px}
+.radius-share.location-start{margin:8px 12px;overflow:auto;max-height:32dvh;flex:none}
+@media(max-width:500px){.location-strip{padding:6px 9px;gap:6px;font-size:12px}.location-strip .secondary{max-width:98px;white-space:normal}}

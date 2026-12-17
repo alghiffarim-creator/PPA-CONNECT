@@ -1,4 +1,4 @@
-"""Wara parking pilot. Local metres only, no trails or raw device GPS."""
+"""Wara compound pilot. Local metres only, no trails or raw device GPS."""
 import hashlib
 import json
 import math
@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).parent / "assets"
-LIVE = os.getenv("PPA_WARA_LIVE") == "parking-v1"
+LIVE = os.getenv("PPA_WARA_LIVE") == "compound-v2"
 
 
 def configure():
@@ -20,8 +20,11 @@ def configure():
         return None
     data = json.loads((ROOT / "wara-demo.json").read_text())
     data["projection"]["referenceLatLon"] = [lat, lon]
-    data["parking"] = [[520, 655], [727, 655], [727, 731], [694, 729], [646, 725], [592, 719], [520, 709]]
-    data["margin"] = data["projection"]["fitRMSEm"]
+    data["maxAccuracy"] = 25
+    data["scope"] = "compound-v2"
+    # Independent survey checks, separate from the four fitted controls.
+    data["checkErrorsM"] = {"U1": 15.81, "U2": 2.87}
+    data["margin"] = math.ceil(max(data["projection"]["fitRMSEm"], *data["checkErrorsM"].values()))
     data["version"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
     return data
 
@@ -48,14 +51,14 @@ def relation(n, e, ring, radius):
 
 
 def approved_point(east, north, accuracy):
-    if not PLAN or not (0 < accuracy <= 8 and abs(east)<500 and abs(north)<500):
+    if not PLAN or not (0 < accuracy <= PLAN["maxAccuracy"] and abs(east)<500 and abs(north)<500):
         return None
     r = accuracy + PLAN["margin"]
-    if any(relation(north,east,PLAN[k],r) != 1 for k in ("parking","fence")):
+    if relation(north,east,PLAN["fence"],r) != 1:
         return None
     if any(relation(north,east,z,r) != -1 for z in PLAN["privateAreas"]):
         return None
     (a,b),(c,d),(n,e) = PLAN["projection"]["matrixXY1_to_NE_m"]
     x = ((north-n)*d-(east-e)*c)/(a*d-b*c)
     y = (a*(east-e)-b*(north-n))/(a*d-b*c)
-    return dict(x=round(x,2), y=round(y,2), accuracy=math.ceil(accuracy), zone="Parkir internal")
+    return dict(x=round(x,2), y=round(y,2), accuracy=math.ceil(accuracy), zone="Mess Wara")

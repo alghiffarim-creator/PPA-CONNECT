@@ -100,6 +100,7 @@ class Start(BaseModel):
 class Begin(Start):
     precise: bool = False
     version: str = ""
+    scope: str = ""
 
 
 class Stop(Start):
@@ -137,7 +138,7 @@ async def start(data: Begin, shift=Depends(my_shift), creds=Depends(session_cred
     delay = min(seconds, TTL)
     session = decode_token(creds.credentials)["sid"]
     if wara.LIVE:
-        if not data.precise or not wara.PLAN or data.version != wara.PLAN["version"]:
+        if not data.precise or not wara.PLAN or data.version != wara.PLAN["version"] or data.scope != wara.PLAN["scope"]:
             raise HTTPException(403, "Peta Wara berubah atau belum tersedia.")
     elif data.precise and not site_projection.calibration:
         raise HTTPException(403, "Zona kerja belum terverifikasi.")
@@ -161,6 +162,11 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         delay = min(seconds, TTL)
         point, sampled = None, 0
         sample = data.position
+        if wara.LIVE and old.precise and sample is None:
+            # Withdrawal with no location. Discard any previous fix and restart confirmation.
+            store(key, Presence(session, data.key, now + delay, data.sequence, True,
+                                sampled=old.sampled), delay)
+            return {"seconds": seconds, "visible": False}
         if old.precise != (sample is not None):
             raise HTTPException(403, "Mode berbagi berbeda.")
         if sample:

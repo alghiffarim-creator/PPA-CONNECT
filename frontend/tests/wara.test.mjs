@@ -36,11 +36,16 @@ test('north/east inverse and independent checks',()=>{
   assert.equal(checkDistance('',checks.U2,projection),null);
 });
 
-test('parking requires clearance beyond accuracy and survey error',async()=>{
-  const {inParking}=await import('../src/waraGeometry.js');
-  const live={...plan,margin:projection.fitRMSEm,parking:[[520,655],[727,655],[727,731],[694,729],[646,725],[592,719],[520,709]]};
-  assert.equal(inParking([660,691],2,live),true);
-  assert.equal(inParking([660,691],7,live),false);
-  for(const xy of [[406,694],[444,402],[270,705],[501,366],[406,538],[520,690]])
-    assert.equal(inParking(xy,1,live),false);
+test('full compound, uncertainty, privacy and no outgoing coordinates on rejection',async()=>{
+  const {locateWara}=await import('../src/waraGeometry.js');
+  const live={...plan,scope:'compound-v2',maxAccuracy:25,margin:16,
+    projection:{...projection,referenceLatLon:[0,0]}};
+  for (const [x,y,accuracy,status] of [[660,691,2,'edge'],[660,345,15,'inside'],
+    [420,645,2,'inside'],[660,345,80,'weak'],[660,345,0,'weak'],[406,694,3,'edge'],
+    [444,402,3,'private'],[406,538,3,'private'],[200,780,3,'outside']]){
+    const [latitude,longitude]=local([x,y],projection).map((a,i)=>a/projection.metresPerDegreeLatLon[i]);
+    const result=locateWara({latitude,longitude,accuracy},live);
+    assert.equal(result.status,status);
+    assert.equal(!!result.position,status==='inside');
+  }
 });

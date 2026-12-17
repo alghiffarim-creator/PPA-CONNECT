@@ -75,8 +75,11 @@ function MapPanel({plan, people, sent, enabled}) {
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
     </div></header>
     <div className="radius-roster">
-      <strong>{visible.length} berbagi · Parkir internal</strong>
-      <p>{enabled ? 'Zona hijau menunjukkan parkir yang diizinkan. Pin hanya muncul jika GPS dan margin peta muat di dalamnya.' : 'Konfigurasi zona belum tersedia.'}</p>
+      <strong>{visible.length} berbagi · Kompleks Mess Wara</strong>
+      <p>{enabled ? 'Garis hijau mengikuti pagar. Pin disembunyikan di area privat dan jika akurasi GPS ditambah margin peta menyentuh batas.' : 'Konfigurasi zona belum tersedia.'}</p>
+      {enabled && plan.checkErrorsM && <details><summary>Margin peta {plan.margin} m</summary>
+        <p>Selisih uji U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Selisih di lokasi lain bisa lebih besar.</p>
+      </details>}
       {visible.map(p => <button key={p.id} onClick={()=>{select(p.id); viewport.current.querySelector('[data-shift="'+p.id+'"]')?.scrollIntoView({block:"nearest",inline:"nearest"});}} aria-pressed={p.id===selected}>{p.name}</button>)}
     </div>
     <div ref={viewport} className="radar-viewport" tabIndex={0} aria-label="Denah Mess Adaro Wara">
@@ -86,7 +89,7 @@ function MapPanel({plan, people, sent, enabled}) {
           <clipPath id="wara-live-fence"><polygon points={plan.fence.join(' ')}/></clipPath>
           <g clipPath="url(#wara-live-fence)">
             <circle className="live-wave" cx={cx} cy={cy} r="20" fill="none" stroke="#0d9488" strokeWidth="2"/>
-            <polygon points={plan.parking.join(' ')} fill="#16b981" fillOpacity=".25" stroke="#007354" strokeWidth="2" strokeDasharray="6 3"/>
+            <polygon points={plan.fence.join(' ')} fill="#16b981" fillOpacity=".035" stroke="#007354" strokeWidth="2" strokeDasharray="6 3"/>
           </g>
           <circle cx={cx} cy={cy} r="6" stroke="white" strokeWidth="2" fill="#ea681f"/>
         </svg>
@@ -97,7 +100,7 @@ function MapPanel({plan, people, sent, enabled}) {
       {person ? <div className="map-detail">
         <strong>{person.name} · {person.position.zone}</strong>
         <span>{person.assignment} · {person.start}–{person.end} WITA</span>
-        <span>Akurasi HP ±{person.position.accuracy} m · Galat model sekitar 10 m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
+        <span>Akurasi HP ±{person.position.accuracy} m · Margin peta {plan.margin} m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
         <button onClick={() => select(null)}>Tutup detail</button>
       </div> : visible.length ? <span>{visible.length} posisi · Ketuk penanda untuk detail</span>
       : <><MapPinOff size={16}/> Belum ada posisi yang dapat ditampilkan. Tunggu dua bacaan GPS valid dari petugas yang berbagi.</>}
@@ -117,7 +120,7 @@ function ShiftForm({users, day, busy, submit, close}) {
     </select></label>
     <label>Mulai<input required type="time" name="start" max="16:49"/></label>
     <label>Selesai<input required type="time" name="end" defaultValue="16:50" max="16:50"/></label>
-    <label>Tugas lapangan<input required name="assignment" maxLength={120} placeholder="Contoh: Inspeksi parkir"/></label>
+    <label>Tugas lapangan<input required name="assignment" maxLength={120} placeholder="Contoh: Inspeksi area mess"/></label>
     <div><button type="button" className="secondary" disabled={busy} onClick={close}>Batal</button>
       <button className="primary" disabled={busy}>{busy ? 'Menyimpan…' : 'Simpan shift'}</button></div>
   </form>;

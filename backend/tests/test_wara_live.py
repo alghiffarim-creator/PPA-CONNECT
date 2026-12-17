@@ -7,8 +7,8 @@ from fastapi.testclient import TestClient
 from test_messaging import app
 from app import radar, radius, wara
 
-class Parking(unittest.TestCase):
-    def test_live_parking(self):
+class Compound(unittest.TestCase):
+    def test_live_compound(self):
         path = "/api/admin/field/mess-wara/"
         now = datetime(2026,12,17,9,0,tzinfo=radar.WITA)
         with TestClient(app) as c, patch.object(wara,"LIVE",True), patch.dict(os.environ,PPA_WARA_REFERENCE="0,0"), patch.object(radar,"SITE","mess-wara"), patch.object(radius,"SITE","mess-wara"), patch.object(radar,"site_now",return_value=now), patch.object(wara,"PLAN",wara.configure()):
@@ -30,22 +30,35 @@ class Parking(unittest.TestCase):
             def status():
                 return c.get(path+"overview",headers=admin).json()["people"][0]
             self.assertEqual(send("start",precise=True,version="old").status_code,403)
-            key=send("start",precise=True,version=plan["version"]).json()["key"]
+            self.assertEqual(send("start",precise=True,version=plan["version"]).status_code,403)
+            key=send("start",precise=True,version=plan["version"],scope="compound-v2").json()["key"]
             t=radius.monotonic()
             ts=int(time.time()*1000)
             def sample(seq,xy,age):
                 n,e=wara.local(xy)
                 with patch.object(radius,"time",return_value=ts/1000+age),patch.object(radius,"monotonic",return_value=t+age):
                     return send("inside",key=key,sequence=seq,position=dict(east=e,north=n,accuracy=2,sampled=ts+age*1000))
-            xy=(660,691)
+            xy=(660,345)
             sample(1,xy,0).raise_for_status()
             self.assertNotIn("position",status())
             sample(2,xy,11).raise_for_status()
             self.assertEqual(status()["position"]["x"],660)
             with patch.object(radius,"monotonic",return_value=t+57):
                 self.assertNotIn("position",status())
-            self.assertEqual(sample(3,(406,694),22).status_code,403)
+            self.assertEqual(status()["position"]["y"],345)
+            send("inside",key=key,sequence=3).raise_for_status()
             self.assertNotIn("position",status())
-            for pt in ((444,402),(270,705),(501,366),(406,538)):
+            sample(4,xy,22).raise_for_status()
+            self.assertNotIn("position",status())
+            sample(5,xy,33).raise_for_status()
+            self.assertIn("position",status())
+            self.assertEqual(sample(6,(406,694),44).status_code,403)
+            self.assertNotIn("position",status())
+            for pt in ((444,402),(270,705),(406,538)):
                 self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],1))
-            self.assertIsNone(wara.approved_point(*wara.local(xy)[::-1],8))
+            self.assertIsNone(wara.approved_point(*wara.local(xy)[::-1],26))
+            self.assertEqual(plan["margin"],16)
+            for pt in [(501,366),(660,691)]:
+                self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],2))
+            for pt,acc in [((660,345),15),((420,645),2)]:
+                self.assertIsNotNone(wara.approved_point(*wara.local(pt)[::-1],acc))

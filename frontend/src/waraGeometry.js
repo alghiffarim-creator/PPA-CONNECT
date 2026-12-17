@@ -79,10 +79,14 @@ export function classify(xy,r,ring,plan) {
   return plan.privateAreas.some(zone=>relation(p,zone.map(project),r)!=='outside')?'private':'inside';
 }
 
-export function inParking(xy, accuracy, plan) {
-  if (!(accuracy > 0 && accuracy <= 8) || !plan.parking?.length) return false;
-  const r = plan.margin + accuracy;
-  const project = p => local(p,plan.projection);
-  return classify(xy,r,plan.fence,plan)==='inside' &&
-    relation(project(xy),plan.parking.map(project),r)==='inside';
+export function locateWara({latitude,longitude,accuracy},plan) {
+  if (!plan || plan.scope !== 'compound-v2' || ![latitude,longitude,accuracy].every(Number.isFinite)
+      || accuracy <= 0 || accuracy > plan.maxAccuracy) return {status:'weak'};
+  const {projection, margin} = plan;
+  const [lat,lon] = projection.referenceLatLon;
+  const [m,n] = projection.metresPerDegreeLatLon;
+  const north = (latitude-lat)*m, east = (longitude-lon)*n;
+  const xy = fromLocal([north,east],projection);
+  const status = classify(xy,accuracy+margin,plan.fence,plan);
+  return status === 'inside' ? {status,position:{east,north,accuracy}} : {status};
 }

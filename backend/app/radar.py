@@ -68,7 +68,8 @@ def live_plan(response: Response, user=Depends(admin_only)):
     response.headers["Cache-Control"] = "private, no-store"
     image = base64.b64encode((wara.ROOT / "wara-base.svg").read_bytes()).decode()
     return {"map": "data:image/svg+xml;base64," + image,
-            "parking": wara.PLAN["parking"] if wara.PLAN else [],
+            "margin": wara.PLAN["margin"] if wara.PLAN else None,
+            "checkErrorsM": wara.PLAN["checkErrorsM"] if wara.PLAN else {},
             "fence": wara.PLAN["fence"] if wara.PLAN else []}
 
 

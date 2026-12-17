@@ -1,30 +1,29 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {MapPin} from 'lucide-react';
 
-import {inParking, fromLocal} from './waraGeometry';
+import {locateWara} from './waraGeometry';
 
 const endpoint = '/api/field/me/radius';
 
-function locate({latitude, longitude, accuracy}, plan) {
-  const {projection, margin} = plan;
-  const [lat,lon] = projection.referenceLatLon;
-  const [m,n] = projection.metresPerDegreeLatLon;
-  const north = (latitude-lat)*m, east = (longitude-lon)*n;
-  if (![north,east,accuracy].every(Number.isFinite) || accuracy <= 0 || accuracy > 8)
-    return 'GPS belum cukup akurat.';
-  const xy = fromLocal([north,east],projection);
-  if (!inParking(xy,accuracy,plan))
-    return 'Di luar zona atau terlalu dekat batas parkir. GPS ±'+Math.ceil(accuracy)+' m ditambah margin peta '+margin.toFixed(1)+' m.';
-  return {east,north,accuracy};
-}
-
-export function RadiusShare({auth}) {
+export function RadiusShare({auth, home}) {
   const reader = useRef(auth);
   reader.current = auth;
   const [info, setInfo] = useState(null);
   const [message, setMessage] = useState('');
   const [sharing, setSharing] = useState(false);
   const session = useRef(null);
+  const onHome = useRef(home);
+  onHome.current = home;
+  const refreshNow = useRef(null);
+  const [notice, setNotice] = useState(false);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(false), 7000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  useEffect(() => {
+    if (home) refreshNow.current?.();
+  }, [home]);
 
   function stop(reason) {
     const run = session.current;
@@ -37,12 +36,13 @@ export function RadiusShare({auth}) {
     if (run.key) run.send('stop', {key: run.key}).catch(() => {});
     setSharing(false);
     setMessage(reason);
+    setNotice(true);
   }
 
   useEffect(() => {
     let closed = false, pending = false;
     async function refresh() {
-      if (closed || document.hidden || pending) return;
+      if (closed || document.hidden || pending || (!onHome.current && !session.current)) return;
       pending = true;
       try {
         const data = await reader.current(endpoint);
@@ -57,8 +57,9 @@ export function RadiusShare({auth}) {
         }
       } finally {pending = false;}
     }
-    function pause() {stop('Berbagi dijeda. Mulai kembali saat siap.');}
+    function pause() {stop('Berbagi berhenti. Mulai lagi dari Beranda.');}
     function visibility() {if (document.hidden) pause(); else refresh();}
+    refreshNow.current = refresh;
     refresh();
     const interval = setInterval(refresh, 15000);
     document.addEventListener('visibilitychange', visibility);
@@ -66,6 +67,7 @@ export function RadiusShare({auth}) {
     window.addEventListener('offline', pause);
     return () => {
       closed = true;
+      refreshNow.current = null;
       clearInterval(interval);
       document.removeEventListener('visibilitychange', visibility);
       window.removeEventListener('pagehide', pause);
@@ -76,8 +78,8 @@ export function RadiusShare({auth}) {
 
   async function start() {
     const plan = info?.plan;
-    if (!plan || !window.confirm(
-      'Bagikan titik GPS dan profil kepada admin radar Wara saat shift aktif di parkir internal? Hanya posisi terakhir hingga 45 detik. Tekan Hentikan berbagi atau tinggalkan Beranda untuk berhenti.'
+    if (plan?.scope !== 'compound-v2' || !window.confirm(
+      'Bagikan titik GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Area privat dan batas yang meragukan tidak menampilkan pin. Berbagi dilanjutkan otomatis setelah dua bacaan aman. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
     )) return;
     if (session.current || document.hidden || !info?.seconds) return;
     if (!navigator.geolocation || !window.isSecureContext) {
@@ -89,6 +91,7 @@ export function RadiusShare({auth}) {
       auth(endpoint + '/' + action, {method: 'POST', keepalive: action === 'stop',
         body: JSON.stringify({shift, ...fields})})};
     session.current = run;
+    setNotice(false);
     setSharing(true);
     setMessage('Memeriksa shift dan izin lokasi…');
     function limit(seconds, sent) {
@@ -109,36 +112,52 @@ export function RadiusShare({auth}) {
       if (session.current !== run) return;
       const now = performance.now();
       if (document.hidden || now >= run.deadline) return stop('Berbagi dijeda.');
-      const reading = locate(position.coords, plan);
-      if (typeof reading === 'string') return stop(reading+' Berbagi berhenti.');
-      if (Math.abs(Date.now() - position.timestamp) > 10000) return stop('GPS kedaluwarsa.');
-      if (run.pending || now - run.last < 12000) return;
+      const fresh = position && Number.isFinite(position.timestamp) &&
+        Date.now()-position.timestamp <= 10000 && position.timestamp <= Date.now()+1000;
+      const reading = fresh ? locateWara(position.coords,plan) : {status:'weak'};
+      if (reading.status === 'outside') return stop('Di luar pagar Mess Wara. Berbagi dihentikan.');
+      const valid = reading.status === 'inside';
+      const accuracy = position?.coords?.accuracy;
+      const quality = Number.isFinite(accuracy) && accuracy>0 ? '±'+Math.ceil(accuracy)+' m' : 'belum stabil';
+      if (!valid) {
+        const reason = reading.status === 'weak' ? 'Menunggu GPS lebih akurat'
+          : reading.status === 'edge' ? 'Terlalu dekat batas pagar'
+          : 'Area privat atau terlalu dekat batasnya';
+        setMessage(reason+' · GPS '+quality+' · margin peta '+plan.margin+' m. Pin disembunyikan. Mencoba lagi otomatis.');
+      }
+      // An unsafe reading supersedes even an in-flight update. The server enforces sequence order.
+      if (valid && (run.pending || (!run.masked && now-run.last < 12000))) return;
+      if (!valid && run.masked && now-run.last < 12000) return;
+      run.masked = !valid;
       run.last = now;
+      const sequence = ++run.sequence;
       run.pending = true;
       try {
-        const fields = {key: run.key, sequence: ++run.sequence};
-        fields.position = {...reading, sampled: Math.trunc(position.timestamp)};
-        const result = await run.send('inside', fields);
-        if (session.current !== run) return;
-        limit(result.seconds, now);
+        const fields = {key:run.key,sequence};
+        if (valid) fields.position = {...reading.position,sampled:Math.trunc(position.timestamp)};
+        const result = await run.send('inside',fields);
+        if (session.current !== run || sequence !== run.sequence) return;
+        limit(result.seconds,now);
         watchdog();
-        setMessage(result.visible ? 'Berbagi aktif · Parkir internal' : 'Bacaan pertama diterima. Tunggu konfirmasi GPS berikutnya.');
-      } catch {fail();}
-      finally {run.pending = false;}
+        if (valid) setMessage(result.visible ? 'Berbagi aktif · Mess Wara · GPS '+quality
+          : 'Bacaan pertama diterima. Tunggu konfirmasi GPS berikutnya.');
+      } catch {if (sequence === run.sequence) fail();}
+      finally {if (sequence === run.sequence) run.pending = false;}
     }
     function watch() {
       if (session.current !== run) return;
       if (document.hidden || performance.now() >= run.deadline) return stop('Berbagi dijeda.');
       if (run.watch != null) navigator.geolocation.clearWatch(run.watch);
       run.watch = navigator.geolocation.watchPosition(sample, error => {
-        if (session.current === run)
-          stop(error.code === 1 ? 'Izin lokasi ditolak atau dicabut.' : 'GPS tidak tersedia. Berbagi berhenti.');
+        if (session.current !== run) return;
+        if (error.code === 1) stop('Izin lokasi ditolak atau dicabut.');
+        else sample(null);
       }, {enableHighAccuracy: true, maximumAge: 0, timeout: 12000});
     }
     try {
       const sent = performance.now();
       watchdog();
-      const result = await run.send('start', {precise:true,version:plan.version});
+      const result = await run.send('start', {precise:true,version:plan.version,scope:plan.scope});
       if (session.current !== run) return;
       run.key = result.key;
       limit(result.seconds, sent);
@@ -147,13 +166,18 @@ export function RadiusShare({auth}) {
     } catch {fail();}
   }
 
-  if (!info?.shift) return null;
-  return <section className="radius-share">
+  if (sharing || notice) return <section className="location-strip" aria-label="Berbagi lokasi Wara">
+    <MapPin size={17} aria-hidden="true"/>
+    <span role="status">{sharing ? 'GPS Wara · ' : ''}{message}</span>
+    {sharing ? <button className="secondary" onClick={() => stop('Berbagi dihentikan.')}>Hentikan berbagi</button>
+      : <button className="secondary" onClick={() => setNotice(false)}>Tutup</button>}
+  </section>;
+  if (!home || !info?.shift) return null;
+  return <section className="radius-share location-start">
     <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
-      <p>Hanya parkir internal sisi jauh dari gerbang. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berhenti saat meninggalkan Beranda atau jeda shift.</p>
+      <p>Cakupan seluruh kompleks di dalam pagar Mess Wara. Pin disembunyikan di area privat atau jika GPS belum pasti. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
       <strong role="status">{message || (info.seconds > 0 && !info.plan ? 'Zona belum tersedia.' : '')}</strong>
     </div>
-    {sharing ? <button className="secondary" onClick={() => stop('Berbagi dihentikan.')}>Hentikan berbagi</button>
-      : info.seconds > 0 && info.plan && <button className="primary" onClick={start}>Mulai berbagi lokasi</button>}
+    {info.seconds > 0 && info.plan?.scope === "compound-v2" && <button className="primary" onClick={start}>Mulai berbagi lokasi</button>}
   </section>;
 }
