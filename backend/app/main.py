@@ -668,13 +668,6 @@ class GroupIn(BaseModel):
     member_ids: list[int]
 class GroupText(BaseModel):
     body: str
-class CallIn(BaseModel):
-    recipient_id: int
-    kind: str
-    sdp: str
-class CallAnswer(BaseModel):
-    sdp: str
-
 def group_access(db, uid, gid):
     group = db.get(WorkGroup, gid)
     if not group or not db.get(GroupMember, (gid, uid)):
@@ -764,66 +757,6 @@ def company_delete(fid:int,db:Session=Depends(db_session),user:User=Depends(curr
     f=db.get(CompanyFile,fid)
     if not f or not (user.role=='admin' or f.owner_id==user.id): raise HTTPException(404,'File tidak ditemukan')
     key=f.storage_key; db.delete(f); db.commit(); storage.delete(COMPANY_DIR,key); return {'ok':True}
-
-# WebRTC signaling only: audio/video travel peer-to-peer; no call recording.
-def expire_calls(db):
-    now=int(time.time())
-    expired=db.query(CallRecord).filter(or_(and_(CallRecord.state=='ringing',CallRecord.created<now-90),and_(CallRecord.state=='accepted',CallRecord.updated<now-7200))).all()
-    for c in expired:
-        finish_call(db,c,'missed' if c.state=='ringing' else 'ended',now)
-    if expired: db.commit()
-def call_access(db,uid,cid):
-    c=db.get(CallRecord,cid)
-    if not c or uid not in (c.caller_id,c.callee_id): raise HTTPException(404,'Panggilan tidak ditemukan')
-    return c
-def call_dict(db,c,signals=False):
-    a,b=db.get(User,c.caller_id),db.get(User,c.callee_id)
-    d={'id':c.id,'caller_id':c.caller_id,'callee_id':c.callee_id,'caller_name':a.name if a else 'Pengguna','callee_name':b.name if b else 'Pengguna','kind':c.kind,'state':c.state,'created':c.created}
-    timing=db.get(CallTiming,c.id)
-    d.update(accepted_at=timing.accepted if timing else None, finished_at=timing.finished if timing else None, outcome=timing.outcome if timing else '')
-    if signals: d.update(offer=c.offer,answer=c.answer)
-    return d
-@app.get('/api/calls/ice-config')
-def ice_config(user:User=Depends(current_user)):
-    enforce_limit(actions,(user.id,'ice_config'),30,60)
-    servers=[]
-    stun=[v.strip() for v in os.getenv('PPA_STUN_URLS','').split(',') if v.strip()]
-    turn=[v.strip() for v in os.getenv('PPA_TURN_URLS','').split(',') if v.strip()]
-    if stun and all(v.startswith(('stun:','stuns:')) for v in stun):servers.append({'urls':stun})
-    secret=os.getenv('PPA_TURN_SECRET','')
-    if turn and len(secret)>=32 and all(v.startswith(('turn:','turns:')) for v in turn):
-        username=f'{int(time.time())+3600}:{user.id}'
-        credential=base64.b64encode(hmac.new(secret.encode(),username.encode(),hashlib.sha1).digest()).decode()
-        servers.append({'urls':turn,'username':username,'credential':credential})
-    return {'iceServers':servers,'turn_configured':bool(turn and len(secret)>=32 and all(v.startswith(('turn:','turns:')) for v in turn))}
-
-@app.get('/api/calls')
-def calls_list(db:Session=Depends(db_session),user:User=Depends(current_user)):
-    expire_calls(db)
-    return [call_dict(db,c) for c in db.query(CallRecord).filter(or_(CallRecord.caller_id==user.id,CallRecord.callee_id==user.id)).order_by(CallRecord.id.desc()).limit(40).all()]
-@app.post('/api/calls')
-def calls_create(data:CallIn,background:BackgroundTasks,db:Session=Depends(db_session),user:User=Depends(current_user)):
-    check_recipient(db,user,data.recipient_id)
-    if data.kind not in ('audio','video') or not data.sdp.startswith('v=0') or len(data.sdp)>100000: raise HTTPException(400,'Panggilan tidak valid')
-    expire_calls(db); ids=[user.id,data.recipient_id]
-    if db.query(CallRecord).filter(CallRecord.state.in_(['ringing','accepted']),or_(CallRecord.caller_id.in_(ids),CallRecord.callee_id.in_(ids))).first(): raise HTTPException(409,'Salah satu pengguna sedang dalam panggilan')
-    now=int(time.time()); c=CallRecord(caller_id=user.id,callee_id=data.recipient_id,kind=data.kind,state='ringing',offer=data.sdp,created=now,updated=now);db.add(c);db.commit();background.add_task(push_call,c.id);return call_dict(db,c,True)
-@app.get('/api/calls/{cid}')
-def calls_get(cid:int,db:Session=Depends(db_session),user:User=Depends(current_user)):
-    expire_calls(db);return call_dict(db,call_access(db,user.id,cid),True)
-@app.post('/api/calls/{cid}/accept')
-def calls_accept(cid:int,data:CallAnswer,db:Session=Depends(db_session),user:User=Depends(current_user)):
-    expire_calls(db);c=call_access(db,user.id,cid)
-    if c.callee_id!=user.id or c.state!='ringing': raise HTTPException(409,'Panggilan tidak dapat diterima')
-    if not data.sdp.startswith('v=0') or len(data.sdp)>100000: raise HTTPException(400,'Jawaban tidak valid')
-    c.answer=data.sdp;c.state='accepted';c.updated=int(time.time());db.add(CallTiming(call_id=c.id,accepted=c.updated));db.commit();return call_dict(db,c,True)
-@app.post('/api/calls/{cid}/end')
-def calls_end(cid:int,db:Session=Depends(db_session),user:User=Depends(current_user)):
-    c=call_access(db,user.id,cid)
-    if c.state!='ended':
-        outcome='declined' if c.state=='ringing' and user.id==c.callee_id else 'cancelled' if c.state=='ringing' else 'ended'
-        finish_call(db,c,outcome,int(time.time()));db.commit()
-    return {'ok':True}
 
 # V2.4: authorization helpers and additive workspace APIs.
 def can_view(m,uid):
@@ -1060,13 +993,6 @@ def admin_backup(data:BackupIn,db:Session=Depends(db_session),admin:User=Depends
     audit(db,admin.id,'encrypted_backup');db.commit()
     return Response(encrypted,media_type='application/octet-stream',headers={'Content-Disposition':'attachment; filename=ppa-connect-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'.ppabackup','Cache-Control':'no-store'})
 
-def finish_call(db,c,outcome,now):
-    timing=db.get(CallTiming,c.id)
-    if not timing:timing=CallTiming(call_id=c.id);db.add(timing)
-    timing.finished=now;timing.outcome=outcome
-    c.state='ended';c.offer=None;c.answer=None;c.updated=now
-
-
 # V2.5 Web Push: only generic notifications; no sender, text or attachments on lock screen.
 class PushSubscriptionIn(BaseModel):
     endpoint: str
@@ -1278,6 +1204,7 @@ def employee_profile(uid:int,db:Session=Depends(db_session),user:User=Depends(cu
 
 # Register additive V2.7 workspace routes after core models and helpers.
 from . import social
+from . import calls
 
 # Register additive V2.8 productivity routes.
 from . import productivity

@@ -13,4 +13,6 @@ with TestClient(app) as c:
  assert c.post('/api/groups',headers=h,json=dict(name='Test',member_ids=[2,3])).status_code==200
 app.mount('/test',StaticFiles(directory=os.environ['PPA_TEST_DIST'],html=True))
 app.mount('/',StaticFiles(directory=root/'frontend/dist',html=True))
-uvicorn.run(app,host='127.0.0.1',port=3812,log_level='error',access_log=False)
+tls = os.getenv('PPA_TEST_TLS')
+uvicorn.run(app, host='127.0.0.1', port=3813 if tls else 3812, log_level='error',
+            access_log=False, ssl_keyfile=tls and tls+'.key', ssl_certfile=tls and tls+'.crt')
