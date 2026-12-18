@@ -61,23 +61,6 @@ def wara_preview(response: Response, user=Depends(admin_only)):
     return {**plan, "map": "data:image/svg+xml;base64," + image, "demo": True}
 
 
-@app.get("/api/admin/field/mess-wara/simulation-v12", response_class=Response)
-def wara_simulation(user=Depends(admin_only)):
-    if not wara.LIVE or not has_access(user):
-        raise HTTPException(403, "Akses radar Wara diperlukan.")
-    html = (Path(__file__).parent / "assets" / "wara-v12.html").read_text(encoding="utf-8")
-    script = html.split("<script>", 1)[1].split("</script>", 1)[0]
-    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
-    return Response(html, media_type="text/html", headers={
-        "Cache-Control": "private, no-store",
-        "Permissions-Policy": "geolocation=(), camera=(), microphone=()",
-        "Content-Security-Policy": (
-            f"default-src 'none'; script-src 'sha256-{digest}'; style-src 'unsafe-inline'; "
-            "img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
-        ),
-    })
-
-
 @app.get("/api/admin/field/mess-wara/plan")
 def live_plan(response: Response, user=Depends(admin_only)):
     if not wara.LIVE or not has_access(user):

@@ -92,3 +92,52 @@
 .wara-legend span:nth-child(4):before{background:#d83946}
 
 
+
+.wara12{gap:10px;min-width:0;grid-template-columns:minmax(0,1fr)}
+.wara12.expanded{position:fixed;inset:0;z-index:9999;overflow:auto;background:var(--panel);padding:16px;display:block}
+.wara12.expanded>*{margin-bottom:12px}
+.wara12>header time{font-weight:700;font-variant-numeric:tabular-nums;margin-left:auto;color:var(--fg)}
+.wara12>header button{border-radius:9px;border:1px solid var(--line);background:var(--panel);font-weight:600}
+.wara12>header button[aria-pressed=true]{background:#087d69;color:white}
+.wara12 .radar-kpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.wara12 .radar-kpis>*{display:flex;align-items:center;gap:10px;background:var(--panel);color:var(--muted);font-size:13px;text-align:left;padding:10px 14px;border:1px solid var(--line);border-radius:12px}
+.wara12 .radar-kpis strong{font-size:21px}
+.wara12 .radar-kpis :nth-child(3) strong{color:#079673}
+.wara12 .radar-kpis button:enabled strong{color:#e23f54}
+.wara12 .radar-layout{grid-template-columns:minmax(0,1fr) minmax(278px,29%);align-items:start}
+.wara12 .radar-layout aside{max-height:82dvh;overflow:auto}
+.wara12 .radar-layout aside button{margin:4px 4px 0 0}
+.wara12.no-team .radar-layout{grid-template-columns:minmax(0,1fr)}
+.wara12.no-team aside{display:none}
+.wara12 .radius-roster{padding:0 14px}
+.wara12 .radius-roster summary{padding:7px 0}
+.wara12 .radar-viewport{padding:48px 0 10px;max-height:calc(65dvh + 60px);background-color:#e5f5f1;background-image:radial-gradient(#c1ded8 .8px,transparent .8px);background-size:14px 14px}
+.wara12 .map-person{--pin:#008867;isolation:isolate}
+.wara12 .map-person[data-estimate=true]{--pin:#b87800}
+.wara12 .map-person[data-check=alert]{--pin:#c62441}
+.wara12 .map-person,.wara12 .map-person::after{background:var(--pin)}
+.wara12 .map-person::before{border-color:var(--pin)}
+.wara12 .map-person b{max-width:108px;overflow:hidden;text-overflow:ellipsis}
+.wara12 .map-person[data-check=alert] b{background:#b0122f}
+.wara-check,.wara-question{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.wara-check strong,.wara-check small{width:100%}
+.wara-check select{max-width:100%}
+.wara12 .wara-check button{background:#b0122f;color:white}
+.location-strip:has(.wara-question){flex-wrap:wrap;max-height:40dvh;overflow:auto}
+.radius-share.location-start label{display:block;margin:5px 0}
+.radius-share.location-start input[type=checkbox]{width:auto;height:auto}
+@media(prefers-reduced-motion:no-preference){
+ .wara12 .wara-sweep{animation:wara-turn 9s linear infinite}
+ .wara12 .map-person[data-check=alert]{animation:wara-attention 2.6s ease-in-out infinite}
+}
+@keyframes wara-turn{to{transform:rotate(360deg)}}
+@keyframes wara-attention{50%{box-shadow:0 0 0 10px #e5214955;filter:brightness(1.3)}}
+@media(max-width:850px){
+ .wara12 .radar-layout{grid-template-columns:minmax(0,1fr)}
+ .wara12 .radar-kpis>*{padding:7px 3px;display:block;font-size:11px;text-align:center;overflow-wrap:anywhere}
+ .wara12>header{gap:5px}
+ .wara12>header time{margin-left:0}
+ .wara12 .radar-layout aside{max-height:none}
+ .wara12 .radar-map header{padding:8px;flex-wrap:wrap}
+ .wara12 .map-person{scale:.8;transform-origin:50% 125%}
+}

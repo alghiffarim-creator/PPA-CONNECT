@@ -32,6 +32,7 @@ export function useRadarAccess(user, token, auth) {
   return (result?.data?.sites || []).filter(id => id === site);
 }
 
+const wita=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Makassar',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 const tones = {'Terjadwal': '#4088df', 'Dalam shift': '#1aaf88', 'Istirahat': '#d99825', 'Selesai': '#8191a6'};
 
 function Portrait({person}) {
@@ -42,10 +43,10 @@ function Portrait({person}) {
       : initials}</span>;
 }
 
-function Marker({person, selected, select}) {
+function Marker({person, selected, select, offset}) {
   const {x, y, zone} = person.position;
-  return <button type="button" className="map-person" data-model={person.position.model} data-shift={person.id} aria-pressed={selected}
-    style={{left: (x-120) / 680 * 100 + '%', top: (y-10) / 790 * 100 + '%'}}
+  return <button type="button" className="map-person" data-check={person.confirmation && !person.response ? "alert" : undefined} data-estimate={person.position.accuracy > 5} data-model={person.position.model} data-shift={person.id} aria-pressed={selected}
+    style={{translate:offset+'px 0',left: (x-120) / 680 * 100 + '%', top: (y-10) / 790 * 100 + '%'}}
     aria-label={person.name + ', ' + zone} onClick={() => select(person.id)}>
     <Portrait person={person}/>
     <b>{person.name.split(' ')[0]}</b>
@@ -89,10 +90,22 @@ function SharingStatus({person, sent}) {
   </div>;
 }
 
-function MapPanel({plan, people, sent, enabled}) {
+function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, scan}) {
+  const [feedback, report] = useState('');
+  const [reason, choose] = useState('Konfirmasi tugas');
+  const [pending, wait] = useState(false);
+  async function confirmTask(p) {
+    if (pending || !window.confirm('Kirim permintaan kepada '+p.name+'? Pastikan aman untuk dihubungi. Nada hanya berbunyi jika diizinkan dan tab aktif.')) return;
+    wait(true);
+    try {
+      await auth(endpoint+'/confirm',{method:'POST',body:JSON.stringify({shift:p.id,episode:p.confirmation,reason})});
+      report('Permintaan masuk antrean. Menunggu pembaruan HP.');
+    } catch(e) {report(e.message)}
+    finally {wait(false);reload()}
+  }
   const [cx,cy] = plan.fence.length ? centroid(plan.fence) : [444,402];
   const [zoom, setZoom] = useState(1);
-  const [selected, select] = useState(null);
+
   const viewport = useRef(null);
   const [, tick] = useState(0);
   const hasPoints = people.some(p => p.radius_seconds > 0);
@@ -106,6 +119,22 @@ function MapPanel({plan, people, sent, enabled}) {
   const visible = active.filter(p => enabled && p.position && p.position.age + elapsed < 45);
   const person = visible.find(p => p.id === selected);
   const estimate = person?.position;
+  useEffect(()=>{
+    report('');
+    if(selected!=null) viewport.current?.querySelector('[data-shift="'+selected+'"]')?.scrollIntoView({block:'nearest',inline:'nearest'});
+  },[selected,person?.confirmation]);
+  const offsets = new Map();
+  const placed = [];
+  const scale = (viewport.current?.querySelector('.map-stage')?.clientWidth || 440)/680;
+  visible.forEach(p=>{
+    const x=(p.position.x-120)*scale, y=p.position.y*scale;
+    let dx=0;
+    for(let i=0;i<visible.length*2+1;i++){
+      const move=Math.ceil(i/2)*(i%2?1:-1)*65;
+      if(x+move>22 && x+move<680*scale-22 && placed.every(([a,b])=>Math.abs(x+move-a)>58||Math.abs(y-b)>71)){dx=move;break}
+    }
+    placed.push([x+dx,y]);offsets.set(p.id,dx);
+  });
   const outline = React.useMemo(()=>{
     if (!estimate?.radius || !plan.matrixXY1_to_NE_m) return null;
     const [north,east] = local([estimate.x,estimate.y],plan);
@@ -121,8 +150,8 @@ function MapPanel({plan, people, sent, enabled}) {
       <button disabled={zoom === 3} onClick={() => setZoom(zoom + .5)} aria-label="Perbesar">+</button>
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
     </div></header>
-    <div className="radius-roster">
-      <strong>{active.length} sesi aktif · {visible.length} pin terlihat</strong>
+    <details className="radius-roster"><summary>{active.length} berbagi · {visible.length} pin terlihat · Info GPS</summary>
+
       <p>{enabled ? 'Ketuk pin untuk melihat perkiraan jangkauan GPS. Pin disembunyikan bila lingkaran menyentuh pagar atau zona privat.' : 'Konfigurasi zona belum tersedia.'}</p>
       <div className="wara-legend" aria-label="Status berbagi">
         <span>Pin terlihat</span><span>Menunggu atau belum pasti</span>
@@ -132,20 +161,24 @@ function MapPanel({plan, people, sent, enabled}) {
         <p>Kalibrasi lokal K1–K5. Selisih uji lokal U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Di luar segitiga, posisi memakai perkiraan global. Margin adalah parameter filter, bukan jaminan akurasi GPS. Selisih di lokasi lain bisa lebih besar.</p>
       </details>}
       {visible.map(p => <button key={p.id} onClick={()=>{select(p.id); viewport.current.querySelector('[data-shift="'+p.id+'"]')?.scrollIntoView({block:"nearest",inline:"nearest"});}} aria-pressed={p.id===selected}>{p.name}</button>)}
-    </div>
+    </details>
     <div ref={viewport} className="radar-viewport" tabIndex={0} aria-label="Denah Mess Adaro Wara">
-      <div className="map-stage" style={{width: zoom * 100 + '%',maxWidth:zoom===1?'55vh':undefined,margin:'auto'}}>
+      <div className="map-stage" style={{width: zoom * 100 + '%',maxWidth:zoom===1?'56dvh':undefined,margin:'auto'}}>
         <svg viewBox="120 10 680 790" role="img" aria-label="Gerbang di bawah, parkir internal kanan bawah">
           <image href={plan.map} x="120" y="10" width="680" height="790"/>
           <clipPath id="wara-live-fence"><polygon points={plan.fence.join(' ')}/></clipPath>
           <g clipPath="url(#wara-live-fence)">
-            <circle className="live-wave" cx={cx} cy={cy} r="20" fill="none" stroke="#0d9488" strokeWidth="2"/>
+            {scan && <g transform={'translate('+cx+' '+cy+')'}><g className="wara-sweep">
+              {Array.from({length:36},(_,i)=><path key={i} transform={'rotate('+i*1.5+')'} d="M0 0 L540 0 L540 15 Z" fill="#009e82" opacity={.008*i}/>)}
+              <path transform="rotate(54)" d="M0 0 H540" stroke="#00866e" strokeWidth="2"/></g></g>}
+            <circle className={scan?'live-wave':''} cx={cx} cy={cy} r="20" fill="none" stroke="#0d9488" strokeWidth="2"/>
             <polygon points={plan.fence.join(' ')} fill="#16b981" fillOpacity=".035" stroke="#007354" strokeWidth="2" strokeDasharray="6 3"/>
             {outline && <polygon data-gps-range="" points={outline} fill="#0284c7" fillOpacity=".18" stroke="#0369a1" strokeWidth="2"/>}
           </g>
+          {visible.map(p=>offsets.get(p.id)!==0 && <line key={p.id} x1={p.position.x} y1={p.position.y} x2={p.position.x+offsets.get(p.id)/scale} y2={p.position.y} stroke="#213b55" strokeWidth="2"/>)}
           <circle cx={cx} cy={cy} r="6" stroke="white" strokeWidth="2" fill="#ea681f"/>
         </svg>
-        {visible.map(p => <Marker key={p.id} person={p} selected={p.id === selected} select={select}/>)}
+        {visible.map(p => <Marker offset={offsets.get(p.id)} key={p.id} person={p} selected={p.id === selected} select={select}/>)}
       </div>
     </div>
     <footer aria-live="polite">
@@ -153,6 +186,10 @@ function MapPanel({plan, people, sent, enabled}) {
         <strong>{person.name} · {person.position.zone}</strong>
         <span>{person.assignment} · {person.start}–{person.end} WITA</span>
         <span>Akurasi HP ±{person.position.accuracy} m · Margin peta {estimate.margin} m · Radius perkiraan {Math.ceil(estimate.radius)} m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
+        {person.confirmation && <div className="wara-check"><strong>{person.response || 'Perlu konfirmasi'} · {Math.floor(person.still/60)} menit tanpa perpindahan terukur</strong>
+          {!person.response && <><select aria-label="Alasan" value={reason} onChange={e=>choose(e.target.value)}><option>Konfirmasi tugas</option><option>Pemeriksaan kondisi</option></select>
+          <button disabled={pending} onClick={()=>confirmTask(person)}>Deringkan HP</button></>}
+          <small>{person.response ? 'Konfirmasi terkait posisi saat ini.' : feedback || 'Posisi tetap perlu dikonfirmasi. Nada mengikuti izin dan tab aktif.'}</small></div>}
         <button onClick={() => select(null)}>Tutup detail</button>
       </div> : visible.length ? <span>{visible.length} posisi · Ketuk penanda untuk detail</span>
       : <><MapPinOff size={16}/> Belum ada pin. Lihat status GPS di Penugasan lapangan.</>}
@@ -180,6 +217,28 @@ function ShiftForm({users, day, busy, submit, close}) {
 
 export function RadarPage({auth, users, access}) {
   const plan = useRadarRead(endpoint+'/plan', auth, access.includes(site) ? site : null);
+  const board=useRef(null);
+  const [team, showTeam]=useState(true);
+  const [scan, setScan]=useState(true);
+  const [wide, expand]=useState(false);
+  async function toggleFull(){
+    if (wide && document.fullscreenElement===board.current) await document.exitFullscreen().catch(()=>{});
+    else if (!wide && board.current?.requestFullscreen) await board.current.requestFullscreen().catch(()=>{});
+    expand(!wide);
+  }
+  useEffect(()=>{
+    const changed=()=>expand(document.fullscreenElement===board.current);
+    document.addEventListener('fullscreenchange',changed);
+    return ()=>document.removeEventListener('fullscreenchange',changed);
+  },[]);
+  const [selected, select]=useState(null);
+  const [clock, setClock]=useState(Date.now);
+  useEffect(()=>{
+    const id=setInterval(()=>setClock(Date.now()),1000);
+    const exit=e=>{if(e.key==='Escape'&&!document.fullscreenElement)expand(false)};
+    window.addEventListener('keydown',exit);
+    return ()=>{clearInterval(id);window.removeEventListener('keydown',exit)};
+  },[]);
   const [day, setDay] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [query, search] = useState('');
@@ -216,11 +275,17 @@ export function RadarPage({auth, users, access}) {
   const data = result.data;
   const people = data.people.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase())
     && (!status || p.status === status));
-  return <div className="radar-board">
-    <header><b>Live Radar V8.1 · Mess Wara</b> Jadwal lapangan · Diperbarui {data.clock} WITA
-      <a href={endpoint + '/simulation-v12'} target="_blank" rel="noopener noreferrer"
-        style={{color: 'var(--accent)', fontWeight: 700, padding: '8px'}}
-        title="Buka 9 profil fiktif di tab baru">Simulasi V12 ↗</a>
+  const elapsed=(performance.now()-result.sent)/1000;
+  const active=data.people.filter(p=>p.status==='Dalam shift');
+  const sharing=active.filter(p=>p.radius_seconds>elapsed);
+  const pins=sharing.filter(p=>data.position_enabled && p.position && p.position.age+elapsed<45);
+  const checks=pins.filter(p=>p.confirmation && !p.response);
+  return <div ref={board} className={'radar-board wara12'+(wide?' expanded':'')+(team?'':' no-team')}>
+    <header><b>Live Radar V12 · Mess Wara</b>
+      <time>{wita.format(clock)} WITA</time>
+      <button aria-pressed={team} onClick={()=>showTeam(!team)}>Tim</button>
+      <button aria-pressed={scan} onClick={()=>setScan(!scan)}>Sapuan</button>
+      <button onClick={toggleFull}>{wide?'Kembali':'Layar penuh'}</button>
       <button onClick={reload} aria-label="Perbarui jadwal"><RefreshCw size={16}/></button>
     </header>
     <div className="radar-filters">
@@ -232,10 +297,15 @@ export function RadarPage({auth, users, access}) {
         {Object.keys(tones).map(s => <option key={s}>{s}</option>)}</select></label>
     </div>
     <div className="radar-kpis">
-      <span><strong>{data.people.length}</strong>Total shift</span>
-      {['Dalam shift','Istirahat'].map(s => <span key={s}><strong>{data.people.filter(p => p.status === s).length}</strong>{s}</span>)}
+      <span><strong>{active.length}</strong>Dalam shift</span>
+      <span><strong>{sharing.length}</strong>Berbagi</span>
+      <span><strong>{pins.length}</strong>Pin terlihat</span>
+      <button disabled={!checks.length} onClick={()=>{search('');setStatus('');select(checks[0].id);showTeam(true)}}><strong>{checks.length}</strong>Perlu konfirmasi</button>
     </div>
     <div className="radar-layout">
+      <MapPanel key={data.day} selected={selected} select={select} auth={auth} reload={reload} scan={scan}
+        plan={plan.data} sent={result.sent} enabled={data.position_enabled}
+        people={people.map(p => ({...p, avatar: users.find(u => u.id === p.user_id)?.avatar}))}/>
       <aside><h3>Penugasan lapangan</h3>
         <p>Istirahat 12.00–13.00 · Selesai maksimal 16.50 WITA</p>
         {editing ? <ShiftForm day={data.day} users={users} submit={save} busy={busy}
@@ -251,14 +321,14 @@ export function RadarPage({auth, users, access}) {
             : <strong>{p.name}</strong>}
           <small style={{borderLeftColor: tones[p.status]}}>{p.status} · {p.start}–{p.end} WITA</small>
           <p>{p.assignment}</p>
+          {pins.includes(p) && <button className="secondary" aria-pressed={selected===p.id} onClick={()=>{select(p.id);board.current.querySelector('.radar-map')?.scrollIntoView({block:'nearest'})}}>
+            {p.response || (p.confirmation?'Perlu konfirmasi':'Lihat pin')}</button>}
 
           {p.status !== 'Selesai' && !editing && <button className="secondary" disabled={busy} onClick={() => {
             if (window.confirm('Batalkan shift ' + p.name + ' tanggal ' + data.day + ' pukul ' + p.start + '?')) save(null, p.id);
           }}>Batalkan shift</button>}
         </section>)}
       </aside>
-      <MapPanel key={data.day} plan={plan.data} sent={result.sent} enabled={data.position_enabled}
-        people={people.map(p => ({...p, avatar: users.find(u => u.id === p.user_id)?.avatar}))}/>
     </div>
   </div>;
 }

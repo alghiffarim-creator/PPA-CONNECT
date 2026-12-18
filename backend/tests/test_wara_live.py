@@ -90,3 +90,23 @@ class Compound(unittest.TestCase):
                 self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],12))
             for pt,acc in [((660,370),20),((420,645),10),((660,691),5)]:
                 self.assertIsNotNone(wara.approved_point(*wara.local(pt)[::-1],acc))
+            self.assertEqual(c.get(path+"simulation-v12",headers=admin).status_code,404)
+            key=send("start",precise=True,version=plan["version"],scope="compound-v2").json()["key"]
+            sample(1,xy,0).raise_for_status()
+            for seq in range(2,42):
+                sample(seq,xy,30*(seq-1)).raise_for_status()
+            self.assertNotIn("confirmation",status())
+            sample(42,xy,1230).raise_for_status()
+            self.assertEqual(status().get("still"),1200,status())
+            event=status()["confirmation"]
+            fields=dict(shift=shift, episode=event, reason="Konfirmasi tugas")
+            self.assertEqual(c.post(path+"confirm",headers=staff,json=fields).status_code,403)
+            with patch.object(radius,"monotonic",return_value=t+1230):
+                c.post(path+"confirm",headers=admin,json=fields).raise_for_status()
+                self.assertEqual(c.post(path+"confirm",headers=admin,json=fields).status_code,409)
+            self.assertEqual(sample(43,xy,1242).json()["prompt"]["id"],event)
+            self.assertEqual(send("reply",key="a"*32,episode=event,answer="Istirahat").status_code,409)
+            send("reply",key=key,episode=event,answer="Sedang bekerja").raise_for_status()
+            self.assertEqual(status()["response"],"Sedang bekerja")
+            send("inside",key=key,sequence=44,unavailable=True).raise_for_status()
+            self.assertNotIn("confirmation",status())

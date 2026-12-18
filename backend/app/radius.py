@@ -1,5 +1,7 @@
 """Short-lived, device-reported presence for the single-worker Tanjung service."""
 import asyncio
+from typing import Literal
+from math import dist
 import secrets
 from time import monotonic, time
 from dataclasses import dataclass, asdict, field
@@ -29,6 +31,8 @@ class Presence:
     first: float | None = None
     first_sample: int = 0
     unavailable: bool = False
+    stationary: bool = False
+    episode: dict | None = None
     updated: float = field(default_factory=monotonic)
 
 
@@ -61,6 +65,14 @@ def current_status(shift, now, db):
     result = {"radius_seconds": seconds}
     if record.point and seconds and (wara.PLAN if wara.LIVE else site_projection.calibration):
         result["position"] = {**record.point, "age": max(0, int(time() - record.sampled / 1000))}
+    if wara.LIVE and "position" in result and record.episode:
+        ep = record.episode
+        result["still"] = ep["duration"]
+        if ep["duration"] >= 1200:
+            result["confirmation"] = ep["id"]
+            if ep.get("sent") is not None:
+                result["response"] = ep.get("answer") or (
+                    "Belum merespons" if monotonic()-ep["sent"] >= 300 else "Menunggu jawaban")
     if wara.LIVE and seconds:
         result["share_state"] = ("visible" if "position" in result else
                                  "unavailable" if record.unavailable else
@@ -107,6 +119,7 @@ class Start(BaseModel):
 
 class Begin(Start):
     precise: bool = False
+    stationary: bool = False
     version: str = ""
     scope: str = ""
 
@@ -151,7 +164,7 @@ async def start(data: Begin, shift=Depends(my_shift), creds=Depends(session_cred
             raise HTTPException(403, "Peta Wara berubah atau belum tersedia.")
     elif data.precise and not site_projection.calibration:
         raise HTTPException(403, "Zona kerja belum terverifikasi.")
-    record = Presence(session, secrets.token_hex(16), monotonic() + delay, precise=data.precise)
+    record = Presence(session, secrets.token_hex(16), monotonic() + delay, precise=data.precise, stationary=data.stationary)
     with _lock:
         store((shift.id, shift.user_id), record, delay)
     return {"key": record.key, "seconds": seconds}
@@ -174,7 +187,7 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         if wara.LIVE and old.precise and sample is None:
             # Withdrawal with no location. Discard any previous fix and restart confirmation.
             store(key, Presence(session, data.key, now + delay, data.sequence, True,
-                                sampled=old.sampled, unavailable=data.unavailable), delay)
+                                sampled=old.sampled, unavailable=data.unavailable, stationary=old.stationary), delay)
             return {"seconds": seconds, "visible": False}
         if old.precise != (sample is not None):
             raise HTTPException(403, "Mode berbagi berbeda.")
@@ -191,9 +204,71 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         first_sample = old.first_sample or sampled
         if wara.LIVE and (now-first < 10 or sampled-first_sample < 10000):
             point = None
-        store(key, Presence(session, data.key, now + delay, data.sequence,
-                            old.precise, point, sampled, first, first_sample), delay)
-    return {"seconds": seconds, "visible": point is not None}
+        record = Presence(session, data.key, now + delay, data.sequence, old.precise,
+                          point, sampled, first, first_sample, stationary=old.stationary)
+        prompt = None
+        if wara.LIVE and point and not old.stationary:
+            ep = old.episode
+            # Keep only the current episode in the expiring share, never a trail.
+            if not ep or sampled-old.sampled > TTL*1000:
+                ep = new_episode(sample, now)
+            else:
+                ep = dict(ep)
+                moved = dist(ep["origin"], (sample.north, sample.east)) > max(6, sample.accuracy*2)
+                ep["moves"] = ep["moves"]+1 if moved else 0
+                if ep["moves"] >= 3:
+                    ep = new_episode(sample, now)
+                elif not moved:
+                    ep["duration"] = min(round((now-ep["start"])*1000), sampled-ep["sample"])//1000
+            record.episode = ep
+            if "sent" in ep and not ep.get("answer"):
+                prompt = {"id": ep["id"], "reason": ep["reason"], "ring": now-ep["sent"] < 45}
+        store(key, record, delay)
+    return {"seconds": seconds, "visible": point is not None, "prompt": prompt}
+
+
+def new_episode(sample, now):
+    return dict(id=secrets.token_hex(12), origin=(sample.north, sample.east),
+                start=now, sample=sample.sampled, moves=0, duration=0)
+
+
+class RequestCheck(Start):
+    episode: str
+    reason: Literal["Konfirmasi tugas", "Pemeriksaan kondisi"]
+
+
+class Reply(Stop):
+    episode: str
+    answer: Literal["Sedang bekerja", "Bekerja di tempat", "Istirahat", "Perlu bantuan"]
+
+
+@app.post("/api/admin/field/{site}/confirm")
+def request_check(data: RequestCheck, admin=Depends(radar.site_admin), db=Depends(db_session)):
+    shift = db.query(FieldShift).filter_by(site=SITE, id=data.shift).first()
+    check_window(data, shift)
+    with _lock:
+        record = _active.get((shift.id, shift.user_id))
+        ep = record and record.episode
+        if (not wara.LIVE or not wara.PLAN or not ep or data.episode != ep["id"]
+                or record.deadline <= monotonic() or ep["duration"] < 1200 or ep["moves"]
+                or "sent" in ep or not valid_session(db, shift.user_id, record.session)):
+            raise HTTPException(409, "Konfirmasi sudah diminta atau posisi berubah.")
+        ep.update(sent=monotonic(), reason=data.reason)
+    return {"queued": True}
+
+
+@app.post(PATH + "/reply")
+async def reply(data: Reply, shift=Depends(my_shift), creds=Depends(session_credentials)):
+    check_window(data, shift)
+    with _lock:
+        record = _active.get((shift.id, shift.user_id))
+        ep = record and record.episode
+        if (not ep or data.episode != ep["id"] or record.key != data.key
+                or record.session != decode_token(creds.credentials)["sid"]
+                or record.deadline <= monotonic() or "sent" not in ep or "answer" in ep):
+            raise HTTPException(409, "Permintaan sudah tidak aktif.")
+        ep["answer"] = data.answer
+    return {"ok": True}
 
 
 @app.post(PATH + "/stop")
