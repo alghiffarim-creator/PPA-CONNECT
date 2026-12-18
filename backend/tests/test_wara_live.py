@@ -23,6 +23,19 @@ class Compound(unittest.TestCase):
             self.assertEqual(c.get(path+"plan",headers=staff).status_code,403)
             self.assertEqual(c.get(path+"overview",headers=staff).status_code,403)
             self.assertEqual(c.get(radius.PATH,headers=staff).json(),{})
+            demo = path + "simulation-v8"
+            self.assertEqual(c.get(demo).status_code, 401)
+            self.assertEqual(c.get(demo, headers=staff).status_code, 403)
+            with patch.dict(os.environ, PPA_TANJUNG_RADAR_ADMIN_IDS=""):
+                self.assertEqual(c.get(demo, headers=admin).status_code, 403)
+            with patch.object(wara, "LIVE", False):
+                self.assertEqual(c.get(demo, headers=admin).status_code, 403)
+            preview = c.get(demo, headers=admin)
+            self.assertEqual(preview.status_code, 200)
+            self.assertIn("V8 · DEMO", preview.text)
+            self.assertIn("no-store", preview.headers["cache-control"])
+            self.assertIn("connect-src 'none'", preview.headers["content-security-policy"])
+            self.assertIn("geolocation=()", preview.headers["permissions-policy"])
             shift=c.post(path+"shifts",headers=admin,json=dict(day="2026-12-17",start="08:00",end="15:00",user_id=sid,assignment="Parkir")).json()["id"]
             plan=c.get(radius.PATH,headers=staff).json()["plan"]
             def send(action,**kw):

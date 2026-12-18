@@ -205,7 +205,11 @@ export function RadarPage({auth, users, access}) {
     && (!status || p.status === status));
   return <div className="radar-board">
     <header><b>Live Radar · Mess Wara</b> Jadwal lapangan · Diperbarui {data.clock} WITA
-      <button onClick={reload} aria-label="Perbarui jadwal"><RefreshCw size={16}/></button></header>
+      <button onClick={reload} aria-label="Perbarui jadwal"><RefreshCw size={16}/></button>
+      <a href={endpoint + '/simulation-v8'} target="_blank" rel="noopener noreferrer"
+        style={{background:'var(--accent-soft)', color:'var(--accent)', fontWeight:700, borderRadius:9, padding:'8px 12px'}}>
+        Simulasi V8 · 9 akun fiktif ↗
+      </a></header>
     <div className="radar-filters">
       <label>Tanggal shift<input type="date" value={data.day} disabled={busy || editing}
         onChange={e => {setDay(e.target.value); setError('');}}/></label>
