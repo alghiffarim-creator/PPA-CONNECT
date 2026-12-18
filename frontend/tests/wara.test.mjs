@@ -38,15 +38,20 @@ test('north/east inverse and independent checks',()=>{
 
 test('full compound, uncertainty, privacy and no outgoing coordinates on rejection',async()=>{
   const {locateWara}=await import('../src/waraGeometry.js');
-  const live={...plan,scope:'compound-v2',maxAccuracy:30,margin:11,policy:'local-rss-v1',
+  const live={...plan,scope:'compound-v2',maxAccuracy:30,margin:11,policy:'wara-v8',
+    minScale:0.326,triangles:[[0,1,4],[1,3,4],[3,2,4],[2,0,4]],
+    controls:[[178,150,135.7512491,49.9881858],[574,159,-31.8486192,123.6397638],
+      [149.16,660.92,51.0943519,-124.112531],[730.2,732.68,-154.9969818,-49.5154186],
+      [406.5,373.5,20.9403081,1.6101897]],
+    privateAreas:[...plan.privateAreas,[[646,230],[711,222],[718,296],[652,303]]],
     anchors:[[178,150,12.09],[574,159,11.22],[149.16,660.92,8.48],[730.2,732.68,7.61],[345,425,15.81],[393.12,681.44,2.87]],
     projection:{...projection,referenceLatLon:[0,0]}};
-  for (const [x,y,accuracy,status] of [[660,691,5,'inside'],[660,691,12,'edge'],[660,345,28,'inside'],[660,345,40,'weak'],[660,345,15,'inside'],
+  for (const [x,y,accuracy,status] of [[660,691,5,'inside'],[660,691,12,'edge'],[660,345,28,'private'],[622,200,5,'inside'],[600,175,5,'edge'],[660,345,40,'weak'],[660,370,20,'inside'],
     [420,645,10,'inside'],[660,345,80,'weak'],[660,345,0,'weak'],[406,694,3,'edge'],
     [444,402,3,'private'],[406,538,3,'private'],[200,780,3,'outside']]){
     const [latitude,longitude]=local([x,y],projection).map((a,i)=>a/projection.metresPerDegreeLatLon[i]);
     const result=locateWara({latitude,longitude,accuracy},live);
-    assert.equal(result.status,status);
+    assert.equal(result.status,status,JSON.stringify([x,y,accuracy]));
     assert.equal(!!result.position,status==='inside');
   }
 });

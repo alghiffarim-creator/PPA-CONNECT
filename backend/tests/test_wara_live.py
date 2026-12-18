@@ -23,19 +23,9 @@ class Compound(unittest.TestCase):
             self.assertEqual(c.get(path+"plan",headers=staff).status_code,403)
             self.assertEqual(c.get(path+"overview",headers=staff).status_code,403)
             self.assertEqual(c.get(radius.PATH,headers=staff).json(),{})
-            demo = path + "simulation-v8"
-            self.assertEqual(c.get(demo).status_code, 401)
-            self.assertEqual(c.get(demo, headers=staff).status_code, 403)
-            with patch.dict(os.environ, PPA_TANJUNG_RADAR_ADMIN_IDS=""):
-                self.assertEqual(c.get(demo, headers=admin).status_code, 403)
-            with patch.object(wara, "LIVE", False):
-                self.assertEqual(c.get(demo, headers=admin).status_code, 403)
-            preview = c.get(demo, headers=admin)
-            self.assertEqual(preview.status_code, 200)
-            self.assertIn("V8 · DEMO", preview.text)
-            self.assertIn("no-store", preview.headers["cache-control"])
-            self.assertIn("connect-src 'none'", preview.headers["content-security-policy"])
-            self.assertIn("geolocation=()", preview.headers["permissions-policy"])
+            self.assertEqual(c.get(path+"simulation-v8",headers=admin).status_code,404)
+            live=c.get(path+"plan",headers=admin).json()
+            self.assertEqual(live["checkErrorsM"], {"U1":2.87,"U2":2.70})
             shift=c.post(path+"shifts",headers=admin,json=dict(day="2026-12-17",start="08:00",end="15:00",user_id=sid,assignment="Parkir")).json()["id"]
             plan=c.get(radius.PATH,headers=staff).json()["plan"]
             def send(action,**kw):
@@ -80,11 +70,22 @@ class Compound(unittest.TestCase):
             for pt in ((444,402),(270,705),(406,538)):
                 self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],1))
             self.assertIsNone(wara.approved_point(*wara.local(xy)[::-1],31))
+            self.assertEqual(plan["policy"],"wara-v8")
+            for x,y,n,e in plan["controls"]:
+                px,py,model=wara.project_fix(n,e)
+                self.assertEqual(model,"local")
+                self.assertAlmostEqual(px,x)
+                self.assertAlmostEqual(py,y)
+            self.assertIsNone(wara.approved_point(*wara.local((660,345))[::-1],28))  # pool
+            self.assertIsNone(wara.approved_point(*wara.local((600,175))[::-1],5))
+            for xy,model in [((622,200),"global"),((225,105),"global"),((420,645),"local")]:
+                fix=wara.approved_point(*wara.local(xy)[::-1],5)
+                self.assertEqual(fix["model"],model)
             self.assertEqual(plan["margin"],11)
             self.assertEqual(wara.margin_at(*wara.local((345,425))),16)
             self.assertEqual(wara.margin_at(*wara.local((393.12,681.44))),11)
             self.assertIsNone(wara.approved_point(*wara.local((660,345))[::-1],40))
             for pt in [(501,366),(660,691)]:
                 self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],12))
-            for pt,acc in [((660,345),28),((420,645),10),((660,691),5)]:
+            for pt,acc in [((660,370),20),((420,645),10),((660,691),5)]:
                 self.assertIsNotNone(wara.approved_point(*wara.local(pt)[::-1],acc))

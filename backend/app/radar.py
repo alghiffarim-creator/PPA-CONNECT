@@ -61,24 +61,6 @@ def wara_preview(response: Response, user=Depends(admin_only)):
     return {**plan, "map": "data:image/svg+xml;base64," + image, "demo": True}
 
 
-@app.get("/api/admin/field/mess-wara/simulation-v8", response_class=Response)
-def wara_simulation_v8(user=Depends(admin_only)):
-    if not wara.LIVE or not has_access(user):
-        raise HTTPException(403, "Akses radar Wara diperlukan.")
-    # Only the packaged demo script may execute. No parent, network or GPS access.
-    page = (wara.ROOT / "wara-v8.html").read_text(encoding="utf-8")
-    script = page.split("<script>", 1)[1].split("</script>", 1)[0]
-    digest = base64.b64encode(hashlib.sha256(script.encode()).digest()).decode()
-    return Response(page, media_type="text/html", headers={
-        "Cache-Control": "private, no-store",
-        "Content-Security-Policy": (
-            f"default-src 'none'; script-src 'sha256-{digest}'; sandbox allow-scripts; "
-            "style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; "
-            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
-        ),
-    })
-
-
 @app.get("/api/admin/field/mess-wara/plan")
 def live_plan(response: Response, user=Depends(admin_only)):
     if not wara.LIVE or not has_access(user):
@@ -89,7 +71,7 @@ def live_plan(response: Response, user=Depends(admin_only)):
             "margin": wara.PLAN["margin"] if wara.PLAN else None,
             "maxMargin": wara.PLAN["maxMargin"] if wara.PLAN else None,
             "matrixXY1_to_NE_m": wara.PLAN["projection"]["matrixXY1_to_NE_m"] if wara.PLAN else None,
-            "checkErrorsM": wara.PLAN["checkErrorsM"] if wara.PLAN else {},
+            "checkErrorsM": wara.PLAN["localChecksM"] if wara.PLAN else {},
             "fence": wara.PLAN["fence"] if wara.PLAN else []}
 
 

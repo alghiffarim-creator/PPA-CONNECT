@@ -124,11 +124,7 @@ class GuardMiddleware:
                 h['X-Content-Type-Options'] = 'nosniff'
                 h['X-Frame-Options'] = 'DENY'
                 h['Referrer-Policy'] = 'no-referrer'
-                h['Permissions-Policy'] = (
-                    'camera=(), microphone=(), geolocation=()'
-                    if path == '/api/admin/field/mess-wara/simulation-v8'
-                    else 'camera=(self), microphone=(self), geolocation=(self)'
-                )
+                h['Permissions-Policy'] = 'camera=(self), microphone=(self), geolocation=(self)'
                 if path.startswith('/api/'):
                     h['Cache-Control'] = 'private, no-store'
                     h['Cross-Origin-Resource-Policy'] = 'same-origin'

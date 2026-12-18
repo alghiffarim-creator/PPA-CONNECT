@@ -80,3 +80,6 @@
 .wara-presence[data-state=visible] .wara-state:before{background:#10b981}
 .wara-presence:is([data-state=uncertain],[data-state=waiting]) .wara-state:before{background:#e69b20}
 .wara-presence:is([data-state=unavailable],[data-state=expired]) .wara-state:before{background:#ec5364}
+
+.radar-map .map-person[data-model=global],
+.radar-map .map-person[data-model=global]::after{background:#2357ba}

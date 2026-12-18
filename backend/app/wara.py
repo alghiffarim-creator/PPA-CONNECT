@@ -22,14 +22,28 @@ def configure():
     data["projection"]["referenceLatLon"] = [lat, lon]
     data["maxAccuracy"] = 30
     data["scope"] = "compound-v2"
-    # Independent survey checks, separate from the four fitted controls.
+    # K1–K5 in PDF points and metres relative to the existing Wara origin.
+    # K5 is the midpoint between Staf 1 and 2. U1/U2 are not fit controls.
+    data["controls"] = [
+        [178, 150, 135.7512491, 49.9881858],
+        [574, 159, -31.8486192, 123.6397638],
+        [149.16, 660.92, 51.0943519, -124.112531],
+        [730.2, 732.68, -154.9969818, -49.5154186],
+        [406.5, 373.5, 20.9403081, 1.6101897],
+    ]
+    data["triangles"] = [[0,1,4], [1,3,4], [3,2,4], [2,0,4]]
+    # Lower bound on metres per PDF point across the four affine triangles.
+    data["minScale"] = 0.326
+    data["privateAreas"].append([[646,230],[711,222],[718,296],[652,303]])
+    data["localChecksM"] = {"U1": 2.87, "U2": 2.70}
+    # Retain global residuals as a safety allowance, not a site-wide 3m claim.
     data["checkErrorsM"] = {"U1": 15.81, "U2": 2.87}
     data["margin"] = math.ceil(data["projection"]["fitRMSEm"])
     data["maxMargin"] = math.ceil(max(data["checkErrorsM"].values()))
     # Conservative local uplift near controls with residuals above the base margin.
     data["anchors"] = [[178,150,12.09], [574,159,11.22], [149.16,660.92,8.48],
                        [730.2,732.68,7.61], [345,425,15.81], [393.12,681.44,2.87]]
-    data["policy"] = "local-rss-v1"
+    data["policy"] = "wara-v8"
     data["version"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
     return data
 
@@ -43,7 +57,10 @@ def local(p):
 
 
 def relation(n, e, ring, radius):
-    points = [local(p) for p in ring]
+    return ring_relation(n, e, [local(p) for p in ring], radius)
+
+
+def ring_relation(n, e, points, radius):
     inside = False
     for (a,b),(c,d) in zip(points, points[1:]+points[:1]):
         u,v = c-a,d-b
@@ -63,6 +80,24 @@ def margin_at(north, east):
     return margin
 
 
+def project_fix(north, east):
+    """Invert the local fit in measured NE space, never extrapolate a triangle."""
+    for indices in PLAN["triangles"]:
+        a, b, c = [PLAN["controls"][i] for i in indices]
+        u, v = b[2]-a[2], b[3]-a[3]
+        w, z = c[2]-a[2], c[3]-a[3]
+        dn, de = north-a[2], east-a[3]
+        det = u*z-v*w
+        s, t = (dn*z-de*w)/det, (de*u-dn*v)/det
+        if min(s, t, 1-s-t) >= -1e-9:
+            xy = [a[i]+s*(b[i]-a[i])+t*(c[i]-a[i]) for i in (0,1)]
+            return (*xy, "local")
+    (a,b),(c,d),(n,e) = PLAN["projection"]["matrixXY1_to_NE_m"]
+    x = ((north-n)*d-(east-e)*c)/(a*d-b*c)
+    y = (a*(east-e)-b*(north-n))/(a*d-b*c)
+    return x, y, "global"
+
+
 def approved_point(east, north, accuracy):
     if not PLAN or not (0 < accuracy <= PLAN["maxAccuracy"] and abs(east)<500 and abs(north)<500):
         return None
@@ -70,9 +105,19 @@ def approved_point(east, north, accuracy):
     r = math.hypot(accuracy,margin)
     if relation(north,east,PLAN["fence"],r) != 1:
         return None
+    x, y, model = project_fix(north, east)
+    radius_pt = None
+    if model == "local":
+        # An enclosing disk is conservative even across adjacent triangles.
+        radius_pt = r / PLAN["minScale"]
+        if ring_relation(x, y, PLAN["fence"], radius_pt) != 1:
+            return None
+        if any(ring_relation(x, y, z, radius_pt) != -1 for z in PLAN["privateAreas"]):
+            return None
+    # Keep the original privacy envelope when the two estimates differ.
     if any(relation(north,east,z,r) != -1 for z in PLAN["privateAreas"]):
         return None
-    (a,b),(c,d),(n,e) = PLAN["projection"]["matrixXY1_to_NE_m"]
-    x = ((north-n)*d-(east-e)*c)/(a*d-b*c)
-    y = (a*(east-e)-b*(north-n))/(a*d-b*c)
-    return dict(x=round(x,2), y=round(y,2), accuracy=math.ceil(accuracy), margin=round(margin,1), radius=round(r,2), zone="Mess Wara · Perkiraan")
+    label = "Lokal" if model == "local" else "Global"
+    return dict(x=round(x,2), y=round(y,2), accuracy=math.ceil(accuracy),
+                margin=round(margin,1), radius=round(r,2), radiusPt=radius_pt,
+                model=model, zone=f"Mess Wara · Perkiraan {label}")

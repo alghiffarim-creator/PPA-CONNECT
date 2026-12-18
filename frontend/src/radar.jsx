@@ -44,7 +44,7 @@ function Portrait({person}) {
 
 function Marker({person, selected, select}) {
   const {x, y, zone} = person.position;
-  return <button type="button" className="map-person" data-shift={person.id} aria-pressed={selected}
+  return <button type="button" className="map-person" data-model={person.position.model} data-shift={person.id} aria-pressed={selected}
     style={{left: (x-120) / 680 * 100 + '%', top: (y-10) / 790 * 100 + '%'}}
     aria-label={person.name + ', ' + zone} onClick={() => select(person.id)}>
     <Portrait person={person}/>
@@ -103,6 +103,7 @@ function MapPanel({plan, people, sent, enabled}) {
     const [north,east] = local([estimate.x,estimate.y],plan);
     return Array.from({length:64},(_,i)=>{
       const a=i*Math.PI/32;
+      if (estimate.radiusPt) return [estimate.x+estimate.radiusPt*Math.cos(a),estimate.y+estimate.radiusPt*Math.sin(a)];
       return fromLocal([north+estimate.radius*Math.cos(a),east+estimate.radius*Math.sin(a)],plan);
     }).join(' ');
   },[estimate,plan]);
@@ -116,7 +117,7 @@ function MapPanel({plan, people, sent, enabled}) {
       <strong>{active.length} sesi aktif · {visible.length} pin terlihat</strong>
       <p>{enabled ? 'Ketuk pin untuk melihat perkiraan jangkauan GPS. Pin disembunyikan bila lingkaran menyentuh pagar atau zona privat.' : 'Konfigurasi zona belum tersedia.'}</p>
       {enabled && plan.checkErrorsM && <details><summary>Margin peta {plan.margin}–{plan.maxMargin} m</summary>
-        <p>Selisih uji U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Selisih di lokasi lain bisa lebih besar.</p>
+        <p>Kalibrasi lokal K1–K5. Selisih uji lokal U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Di luar segitiga, pin biru memakai perkiraan global. Selisih di lokasi lain bisa lebih besar.</p>
       </details>}
       {visible.map(p => <button key={p.id} onClick={()=>{select(p.id); viewport.current.querySelector('[data-shift="'+p.id+'"]')?.scrollIntoView({block:"nearest",inline:"nearest"});}} aria-pressed={p.id===selected}>{p.name}</button>)}
     </div>
@@ -204,12 +205,9 @@ export function RadarPage({auth, users, access}) {
   const people = data.people.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase())
     && (!status || p.status === status));
   return <div className="radar-board">
-    <header><b>Live Radar · Mess Wara</b> Jadwal lapangan · Diperbarui {data.clock} WITA
+    <header><b>Live Radar V8 · Mess Wara</b> Jadwal lapangan · Diperbarui {data.clock} WITA
       <button onClick={reload} aria-label="Perbarui jadwal"><RefreshCw size={16}/></button>
-      <a href={endpoint + '/simulation-v8'} target="_blank" rel="noopener noreferrer"
-        style={{background:'var(--accent-soft)', color:'var(--accent)', fontWeight:700, borderRadius:9, padding:'8px 12px'}}>
-        Simulasi V8 · 9 akun fiktif ↗
-      </a></header>
+    </header>
     <div className="radar-filters">
       <label>Tanggal shift<input type="date" value={data.day} disabled={busy || editing}
         onChange={e => {setDay(e.target.value); setError('');}}/></label>

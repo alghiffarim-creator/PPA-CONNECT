@@ -79,6 +79,19 @@ export function classify(xy,r,ring,plan) {
   return plan.privateAreas.some(zone=>relation(p,zone.map(project),r)!=='outside')?'private':'inside';
 }
 
+// Invert K1–K5 in the same north/east order as the server.
+export function projectFix(north,east,plan) {
+  for (const ids of plan.triangles) {
+    const [a,b,c]=ids.map(i=>plan.controls[i]);
+    const u=b[2]-a[2],v=b[3]-a[3],w=c[2]-a[2],z=c[3]-a[3];
+    const dn=north-a[2],de=east-a[3],det=u*z-v*w;
+    const s=(dn*z-de*w)/det,t=(de*u-dn*v)/det;
+    if (Math.min(s,t,1-s-t)>=-1e-9)
+      return {xy:[0,1].map(i=>a[i]+s*(b[i]-a[i])+t*(c[i]-a[i])),model:'local'};
+  }
+  return {xy:fromLocal([north,east],plan.projection),model:'global'};
+}
+
 export function locateWara({latitude,longitude,accuracy},plan) {
   if (!plan || plan.scope !== 'compound-v2' || ![latitude,longitude,accuracy].every(Number.isFinite)
       || accuracy <= 0 || accuracy > plan.maxAccuracy) return {status:'weak'};
@@ -86,12 +99,24 @@ export function locateWara({latitude,longitude,accuracy},plan) {
   const [lat,lon] = projection.referenceLatLon;
   const [m,n] = projection.metresPerDegreeLatLon;
   const north = (latitude-lat)*m, east = (longitude-lon)*n;
-  const xy = fromLocal([north,east],projection);
-  if (plan.policy !== 'local-rss-v1' || !plan.anchors?.length) return {status:'weak'};
+  if (plan.policy !== 'wara-v8' || !plan.anchors?.length || !plan.triangles?.length
+      || !plan.controls?.length || !(plan.minScale>0) || !validFence(plan.fence)) return {status:'weak'};
   const margin = Math.max(plan.margin,...plan.anchors.map(([x,y,error])=>{
     const [n,e] = local([x,y],projection);
     return Math.ceil(error)-Math.max(0,Math.hypot(north-n,east-e)-16)/10;
   }));
-  const status = classify(xy,Math.hypot(accuracy,margin),plan.fence,plan);
-  return status === 'inside' ? {status,position:{east,north,accuracy}} : {status};
+  const radius=Math.hypot(accuracy,margin);
+  const project=p=>local(p,projection);
+  const fence=relation([north,east],plan.fence.map(project),radius);
+  if (fence!=='inside') return {status:fence};
+  const {xy,model}=projectFix(north,east,plan);
+  if (model==='local') {
+    const disk=radius/plan.minScale;
+    if (relation(xy,plan.fence,disk)!=='inside') return {status:'edge'};
+    if (plan.privateAreas.some(r=>relation(xy,r,disk)!=='outside')) return {status:'private'};
+  }
+  if (plan.privateAreas.some(r=>relation([north,east],r.map(project),radius)!=='outside')) {
+    return {status:'private'};
+  }
+  return {status:'inside',position:{east,north,accuracy}};
 }

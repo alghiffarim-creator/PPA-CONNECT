@@ -78,6 +78,10 @@ export function RadiusShare({auth, home}) {
 
   async function start() {
     const plan = info?.plan;
+    if (plan?.policy !== 'wara-v8') {
+      setMessage('Peta berubah. Muat ulang halaman sebelum berbagi.');
+      return;
+    }
     if (plan?.scope !== 'compound-v2' || !window.confirm(
       'Bagikan perkiraan posisi GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Detail area privat tidak dibagikan. Berbagi dilanjutkan otomatis setelah dua bacaan aman. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
     )) return;
@@ -169,14 +173,14 @@ export function RadiusShare({auth, home}) {
 
   if (sharing || notice) return <section className="location-strip" aria-label="Berbagi lokasi Wara">
     <MapPin size={17} aria-hidden="true"/>
-    <span role="status">{sharing ? 'GPS Wara · ' : ''}{message}</span>
+    <span role="status">{sharing ? 'GPS Wara V8 · ' : ''}{message}</span>
     {sharing ? <button className="secondary" onClick={() => stop('Berbagi dihentikan.')}>Hentikan berbagi</button>
       : <button className="secondary" onClick={() => setNotice(false)}>Tutup</button>}
   </section>;
   if (!home || !info?.shift) return null;
   return <section className="radius-share location-start">
     <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
-      <p>Cakupan seluruh kompleks di dalam pagar Mess Wara. Pin disembunyikan di area privat atau jika GPS belum pasti. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
+      <p>Radar V8 · Cakupan seluruh kompleks di dalam pagar Mess Wara. Pin disembunyikan di area privat atau jika GPS belum pasti. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
       <strong role="status">{message || (info.seconds > 0 && !info.plan ? 'Zona belum tersedia.' : '')}</strong>
     </div>
     {info.seconds > 0 && info.plan?.scope === "compound-v2" && <button className="primary" onClick={start}>Mulai berbagi lokasi</button>}
