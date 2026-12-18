@@ -53,7 +53,10 @@ function Marker({person, selected, select}) {
 }
 
 const sharingLabels = {
-  visible: 'Berbagi · Pin terlihat',
+  visible: 'Pin terlihat',
+  stopped: 'Shift selesai',
+  paused: 'Istirahat',
+  scheduled: 'Belum mulai',
   uncertain: 'Lokasi belum pasti · Pin disembunyikan',
   waiting: 'Menunggu GPS',
   unavailable: 'GPS tidak tersedia',
@@ -69,7 +72,12 @@ function SharingStatus({person, sent}) {
     return () => clearInterval(timer);
   }, [person.radius_seconds]);
   const elapsed = Math.max(0,(performance.now()-sent)/1000);
-  const state = !person.radius_seconds ? 'idle' : elapsed >= person.radius_seconds ? 'expired'
+  const state = person.status === 'Selesai' ? 'stopped'
+    : person.status === 'Terjadwal' ? 'scheduled'
+    : person.status === 'Istirahat' ? 'paused'
+    : !person.radius_seconds ? 'idle'
+    : elapsed >= person.radius_seconds || (person.position && person.position.age + elapsed >= 45) ? 'expired'
+    : person.share_state === 'visible' && !person.position ? 'unavailable'
     : person.share_state || 'waiting';
   return <div className="wara-presence" data-state={state}>
     <Portrait person={person}/>
@@ -116,8 +124,12 @@ function MapPanel({plan, people, sent, enabled}) {
     <div className="radius-roster">
       <strong>{active.length} sesi aktif · {visible.length} pin terlihat</strong>
       <p>{enabled ? 'Ketuk pin untuk melihat perkiraan jangkauan GPS. Pin disembunyikan bila lingkaran menyentuh pagar atau zona privat.' : 'Konfigurasi zona belum tersedia.'}</p>
-      {enabled && plan.checkErrorsM && <details><summary>Margin peta {plan.margin}–{plan.maxMargin} m</summary>
-        <p>Kalibrasi lokal K1–K5. Selisih uji lokal U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Di luar segitiga, pin biru memakai perkiraan global. Selisih di lokasi lain bisa lebih besar.</p>
+      <div className="wara-legend" aria-label="Status berbagi">
+        <span>Pin terlihat</span><span>Menunggu atau belum pasti</span>
+        <span>GPS tidak tersedia</span><span>Berbagi nonaktif</span>
+      </div>
+      {enabled && plan.checkErrorsM && <details><summary>Margin lokal {plan.localMargin} m · Global {plan.margin}–{plan.maxMargin} m</summary>
+        <p>Kalibrasi lokal K1–K5. Selisih uji lokal U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Di luar segitiga, posisi memakai perkiraan global. Margin adalah parameter filter, bukan jaminan akurasi GPS. Selisih di lokasi lain bisa lebih besar.</p>
       </details>}
       {visible.map(p => <button key={p.id} onClick={()=>{select(p.id); viewport.current.querySelector('[data-shift="'+p.id+'"]')?.scrollIntoView({block:"nearest",inline:"nearest"});}} aria-pressed={p.id===selected}>{p.name}</button>)}
     </div>
@@ -205,7 +217,7 @@ export function RadarPage({auth, users, access}) {
   const people = data.people.filter(p => p.name.toLowerCase().includes(query.trim().toLowerCase())
     && (!status || p.status === status));
   return <div className="radar-board">
-    <header><b>Live Radar V8 · Mess Wara</b> Jadwal lapangan · Diperbarui {data.clock} WITA
+    <header><b>Live Radar V8.1 · Mess Wara</b> Jadwal lapangan · Diperbarui {data.clock} WITA
       <button onClick={reload} aria-label="Perbarui jadwal"><RefreshCw size={16}/></button>
     </header>
     <div className="radar-filters">

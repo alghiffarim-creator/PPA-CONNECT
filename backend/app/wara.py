@@ -38,12 +38,13 @@ def configure():
     data["localChecksM"] = {"U1": 2.87, "U2": 2.70}
     # Retain global residuals as a safety allowance, not a site-wide 3m claim.
     data["checkErrorsM"] = {"U1": 15.81, "U2": 2.87}
+    data["localMargin"] = 3
     data["margin"] = math.ceil(data["projection"]["fitRMSEm"])
     data["maxMargin"] = math.ceil(max(data["checkErrorsM"].values()))
     # Conservative local uplift near controls with residuals above the base margin.
     data["anchors"] = [[178,150,12.09], [574,159,11.22], [149.16,660.92,8.48],
                        [730.2,732.68,7.61], [345,425,15.81], [393.12,681.44,2.87]]
-    data["policy"] = "wara-v8"
+    data["policy"] = "wara-v8.1"
     data["version"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
     return data
 
@@ -101,11 +102,11 @@ def project_fix(north, east):
 def approved_point(east, north, accuracy):
     if not PLAN or not (0 < accuracy <= PLAN["maxAccuracy"] and abs(east)<500 and abs(north)<500):
         return None
-    margin = margin_at(north,east)
+    x, y, model = project_fix(north, east)
+    margin = PLAN["localMargin"] if model == "local" else margin_at(north,east)
     r = math.hypot(accuracy,margin)
     if relation(north,east,PLAN["fence"],r) != 1:
         return None
-    x, y, model = project_fix(north, east)
     radius_pt = None
     if model == "local":
         # An enclosing disk is conservative even across adjacent triangles.

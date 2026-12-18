@@ -99,9 +99,10 @@ export function locateWara({latitude,longitude,accuracy},plan) {
   const [lat,lon] = projection.referenceLatLon;
   const [m,n] = projection.metresPerDegreeLatLon;
   const north = (latitude-lat)*m, east = (longitude-lon)*n;
-  if (plan.policy !== 'wara-v8' || !plan.anchors?.length || !plan.triangles?.length
+  if (plan.policy !== 'wara-v8.1' || plan.localMargin !== 3 || !plan.anchors?.length || !plan.triangles?.length
       || !plan.controls?.length || !(plan.minScale>0) || !validFence(plan.fence)) return {status:'weak'};
-  const margin = Math.max(plan.margin,...plan.anchors.map(([x,y,error])=>{
+  const {xy,model}=projectFix(north,east,plan);
+  const margin = model === "local" ? plan.localMargin : Math.max(plan.margin,...plan.anchors.map(([x,y,error])=>{
     const [n,e] = local([x,y],projection);
     return Math.ceil(error)-Math.max(0,Math.hypot(north-n,east-e)-16)/10;
   }));
@@ -109,7 +110,6 @@ export function locateWara({latitude,longitude,accuracy},plan) {
   const project=p=>local(p,projection);
   const fence=relation([north,east],plan.fence.map(project),radius);
   if (fence!=='inside') return {status:fence};
-  const {xy,model}=projectFix(north,east,plan);
   if (model==='local') {
     const disk=radius/plan.minScale;
     if (relation(xy,plan.fence,disk)!=='inside') return {status:'edge'};

@@ -79,7 +79,16 @@
 .wara-state:before{content:"";display:block;width:8px;height:8px;flex:none;border-radius:50%;background:#8997aa}
 .wara-presence[data-state=visible] .wara-state:before{background:#10b981}
 .wara-presence:is([data-state=uncertain],[data-state=waiting]) .wara-state:before{background:#e69b20}
-.wara-presence:is([data-state=unavailable],[data-state=expired]) .wara-state:before{background:#ec5364}
+.wara-presence{--presence:#8291a4}
+.wara-presence[data-state=visible]{--presence:#079664}
+.wara-presence:is([data-state=waiting],[data-state=uncertain]){--presence:#e78a0d}
+.wara-presence:is([data-state=idle],[data-state=stopped],[data-state=paused]){--presence:#d83946}
+.wara-presence .wara-state:before{background:var(--presence)}
+.wara-presence .radar-portrait{box-shadow:0 0 0 2px var(--presence)}
+.wara-legend{display:flex;flex-wrap:wrap;gap:6px 13px;font-size:12px}
+.wara-legend span:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#079664;margin-right:5px}
+.wara-legend span:nth-child(2):before{background:#e78a0d}
+.wara-legend span:nth-child(3):before{background:#8291a4}
+.wara-legend span:nth-child(4):before{background:#d83946}
 
-.radar-map .map-person[data-model=global],
-.radar-map .map-person[data-model=global]::after{background:#2357ba}
+

@@ -78,7 +78,7 @@ export function RadiusShare({auth, home}) {
 
   async function start() {
     const plan = info?.plan;
-    if (plan?.policy !== 'wara-v8') {
+    if (plan?.policy !== 'wara-v8.1') {
       setMessage('Peta berubah. Muat ulang halaman sebelum berbagi.');
       return;
     }
@@ -127,7 +127,7 @@ export function RadiusShare({auth, home}) {
         const reason = reading.status === 'weak' ? 'Menunggu GPS lebih akurat'
           : reading.status === 'edge' ? 'Terlalu dekat batas pagar'
           : 'Area privat atau terlalu dekat batasnya';
-        setMessage(reason+' · GPS '+quality+' · margin peta '+plan.margin+'–'+plan.maxMargin+' m. Pin disembunyikan. Mencoba lagi otomatis.');
+        setMessage(reason+' · GPS '+quality+' · margin lokal '+plan.localMargin+' m, global '+plan.margin+'–'+plan.maxMargin+' m. Pin disembunyikan. Mencoba lagi otomatis.');
       }
       // An unsafe reading supersedes even an in-flight update. The server enforces sequence order.
       if (valid && (run.pending || (!run.masked && now-run.last < 10500))) return;
@@ -180,7 +180,7 @@ export function RadiusShare({auth, home}) {
   if (!home || !info?.shift) return null;
   return <section className="radius-share location-start">
     <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
-      <p>Radar V8 · Cakupan seluruh kompleks di dalam pagar Mess Wara. Pin disembunyikan di area privat atau jika GPS belum pasti. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
+      <p>Radar V8.1 · Cakupan seluruh kompleks di dalam pagar Mess Wara. Pin disembunyikan di area privat atau jika GPS belum pasti. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
       <strong role="status">{message || (info.seconds > 0 && !info.plan ? 'Zona belum tersedia.' : '')}</strong>
     </div>
     {info.seconds > 0 && info.plan?.scope === "compound-v2" && <button className="primary" onClick={start}>Mulai berbagi lokasi</button>}

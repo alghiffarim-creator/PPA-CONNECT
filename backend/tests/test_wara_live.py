@@ -70,7 +70,7 @@ class Compound(unittest.TestCase):
             for pt in ((444,402),(270,705),(406,538)):
                 self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],1))
             self.assertIsNone(wara.approved_point(*wara.local(xy)[::-1],31))
-            self.assertEqual(plan["policy"],"wara-v8")
+            self.assertEqual(plan["policy"],"wara-v8.1")
             for x,y,n,e in plan["controls"]:
                 px,py,model=wara.project_fix(n,e)
                 self.assertEqual(model,"local")
@@ -81,6 +81,7 @@ class Compound(unittest.TestCase):
             for xy,model in [((622,200),"global"),((225,105),"global"),((420,645),"local")]:
                 fix=wara.approved_point(*wara.local(xy)[::-1],5)
                 self.assertEqual(fix["model"],model)
+                self.assertEqual(fix["margin"],3 if model=="local" else round(wara.margin_at(*wara.local(xy)),1))
             self.assertEqual(plan["margin"],11)
             self.assertEqual(wara.margin_at(*wara.local((345,425))),16)
             self.assertEqual(wara.margin_at(*wara.local((393.12,681.44))),11)
