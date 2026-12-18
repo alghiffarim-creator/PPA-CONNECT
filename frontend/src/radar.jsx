@@ -218,6 +218,9 @@ export function RadarPage({auth, users, access}) {
     && (!status || p.status === status));
   return <div className="radar-board">
     <header><b>Live Radar V8.1 · Mess Wara</b> Jadwal lapangan · Diperbarui {data.clock} WITA
+      <a href={endpoint + '/simulation-v12'} target="_blank" rel="noopener noreferrer"
+        style={{color: 'var(--accent)', fontWeight: 700, padding: '8px'}}
+        title="Buka 9 profil fiktif di tab baru">Simulasi V12 ↗</a>
       <button onClick={reload} aria-label="Perbarui jadwal"><RefreshCw size={16}/></button>
     </header>
     <div className="radar-filters">
