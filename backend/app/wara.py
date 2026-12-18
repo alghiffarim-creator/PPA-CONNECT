@@ -9,6 +9,18 @@ ROOT = Path(__file__).parent / "assets"
 LIVE = os.getenv("PPA_WARA_LIVE") == "compound-v2"
 
 
+def triangle_fit(controls, ids):
+    """Affine map from PDF points to metres for a single control triangle."""
+    a,b,c = (controls[i] for i in ids)
+    u,v = b[0]-a[0], b[1]-a[1]
+    w,z = c[0]-a[0], c[1]-a[1]
+    det = u*z-v*w
+    dx = [((b[i]-a[i])*z-(c[i]-a[i])*v)/det for i in (2,3)]
+    dy = [(u*(c[i]-a[i])-w*(b[i]-a[i]))/det for i in (2,3)]
+    origin = [a[i+2]-a[0]*dx[i]-a[1]*dy[i] for i in (0,1)]
+    return {"triangle": [p[2:] for p in (a,b,c)], "matrixXY1_to_NE_m": [dx,dy,origin]}
+
+
 def configure():
     if not LIVE:
         return None
@@ -20,7 +32,7 @@ def configure():
         return None
     data = json.loads((ROOT / "wara-demo.json").read_text())
     data["projection"]["referenceLatLon"] = [lat, lon]
-    data["maxAccuracy"] = 30
+    data.pop("maxAccuracy", None)
     data["scope"] = "compound-v2"
     # K1–K5 in PDF points and metres relative to the existing Wara origin.
     # K5 is the midpoint between Staf 1 and 2. U1/U2 are not fit controls.
@@ -32,6 +44,7 @@ def configure():
         [406.5, 373.5, 20.9403081, 1.6101897],
     ]
     data["triangles"] = [[0,1,4], [1,3,4], [3,2,4], [2,0,4]]
+    data["fits"] = [triangle_fit(data["controls"], t) for t in data["triangles"]]
     # Lower bound on metres per PDF point across the four affine triangles.
     data["minScale"] = 0.326
     data["privateAreas"].append([[646,230],[711,222],[718,296],[652,303]])
@@ -44,7 +57,7 @@ def configure():
     # Conservative local uplift near controls with residuals above the base margin.
     data["anchors"] = [[178,150,12.09], [574,159,11.22], [149.16,660.92,8.48],
                        [730.2,732.68,7.61], [345,425,15.81], [393.12,681.44,2.87]]
-    data["policy"] = "wara-v8.1"
+    data["policy"] = "wara-v12-area"
     data["version"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
     return data
 
@@ -100,7 +113,7 @@ def project_fix(north, east):
 
 
 def approved_point(east, north, accuracy):
-    if not PLAN or not (0 < accuracy <= PLAN["maxAccuracy"] and abs(east)<500 and abs(north)<500):
+    if not PLAN or not (math.isfinite(accuracy) and 0 < accuracy and abs(east)<500 and abs(north)<500):
         return None
     x, y, model = project_fix(north, east)
     margin = PLAN["localMargin"] if model == "local" else margin_at(north,east)
@@ -108,7 +121,20 @@ def approved_point(east, north, accuracy):
     if relation(north,east,PLAN["fence"],r) != 1:
         return None
     radius_pt = None
-    if model == "local":
+    axes = None
+    # A whole disk within one triangle has an exact affine footprint.
+    # At seams retain the previous conservative enclosing disk.
+    fit = next((f for f in PLAN["fits"] if ring_relation(north, east, f["triangle"], r) == 1), None)
+    if model == "local" and fit:
+        (a,b),(c,d),(n,e) = fit["matrixXY1_to_NE_m"]
+        def safe(ring, expected):
+            projected = [(a*i+c*j+n, b*i+d*j+e) for i,j in ring]
+            return ring_relation(north,east,projected,r) == expected
+        if not safe(PLAN["fence"],1) or not all(safe(z,-1) for z in PLAN["privateAreas"]):
+            return None
+        scale = r/(a*d-b*c)
+        axes = [[d*scale,-b*scale],[-c*scale,a*scale]]
+    elif model == "local":
         # An enclosing disk is conservative even across adjacent triangles.
         radius_pt = r / PLAN["minScale"]
         if ring_relation(x, y, PLAN["fence"], radius_pt) != 1:
@@ -121,4 +147,4 @@ def approved_point(east, north, accuracy):
     label = "Lokal" if model == "local" else "Global"
     return dict(x=round(x,2), y=round(y,2), accuracy=math.ceil(accuracy),
                 margin=round(margin,1), radius=round(r,2), radiusPt=radius_pt,
-                model=model, zone=f"Mess Wara · Perkiraan {label}")
+                axes=axes, model=model, zone=f"Mess Wara · Perkiraan {label}")

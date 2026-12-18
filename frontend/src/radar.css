@@ -141,3 +141,9 @@
  .wara12 .radar-map header{padding:8px;flex-wrap:wrap}
  .wara12 .map-person{scale:.8;transform-origin:50% 125%}
 }
+
+.wara12 .map-person[data-wide=true]{--pin:#cf550f}
+.wara12 .map-person[data-estimate=true] b{background:var(--pin);max-width:164px}
+.wara12 .map-person[data-estimate=true]:not([data-wide=true]) b{background:#795200}
+.wara12 .map-person[data-wide=true] b{background:#a43b00}
+.wara12 .wara-legend span.wide-key:before{background:#cf550f}

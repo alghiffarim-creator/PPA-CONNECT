@@ -94,12 +94,12 @@ export function projectFix(north,east,plan) {
 
 export function locateWara({latitude,longitude,accuracy},plan) {
   if (!plan || plan.scope !== 'compound-v2' || ![latitude,longitude,accuracy].every(Number.isFinite)
-      || accuracy <= 0 || accuracy > plan.maxAccuracy) return {status:'weak'};
+      || accuracy <= 0) return {status:'weak'};
   const {projection} = plan;
   const [lat,lon] = projection.referenceLatLon;
   const [m,n] = projection.metresPerDegreeLatLon;
   const north = (latitude-lat)*m, east = (longitude-lon)*n;
-  if (plan.policy !== 'wara-v8.1' || plan.localMargin !== 3 || !plan.anchors?.length || !plan.triangles?.length
+  if (plan.policy !== 'wara-v12-area' || plan.fits?.length !== 4 || plan.localMargin !== 3 || !plan.anchors?.length || !plan.triangles?.length
       || !plan.controls?.length || !(plan.minScale>0) || !validFence(plan.fence)) return {status:'weak'};
   const {xy,model}=projectFix(north,east,plan);
   const margin = model === "local" ? plan.localMargin : Math.max(plan.margin,...plan.anchors.map(([x,y,error])=>{
@@ -110,7 +110,13 @@ export function locateWara({latitude,longitude,accuracy},plan) {
   const project=p=>local(p,projection);
   const fence=relation([north,east],plan.fence.map(project),radius);
   if (fence!=='inside') return {status:fence};
-  if (model==='local') {
+  // Use the triangle's exact transform only when it covers the full disk.
+  const fit=plan.fits.find(f=>relation([north,east],f.triangle,radius)==='inside');
+  if (model==='local' && fit) {
+    const test=ring=>relation([north,east],ring.map(p=>local(p,fit)),radius);
+    if(test(plan.fence)!=='inside') return {status:'edge'};
+    if(plan.privateAreas.some(r=>test(r)!=='outside')) return {status:'private'};
+  } else if (model==='local') {
     const disk=radius/plan.minScale;
     if (relation(xy,plan.fence,disk)!=='inside') return {status:'edge'};
     if (plan.privateAreas.some(r=>relation(xy,r,disk)!=='outside')) return {status:'private'};

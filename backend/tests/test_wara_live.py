@@ -70,7 +70,7 @@ class Compound(unittest.TestCase):
             for pt in ((444,402),(270,705),(406,538)):
                 self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],1))
             self.assertIsNone(wara.approved_point(*wara.local(xy)[::-1],31))
-            self.assertEqual(plan["policy"],"wara-v8.1")
+            self.assertEqual(plan["policy"],"wara-v12-area")
             for x,y,n,e in plan["controls"]:
                 px,py,model=wara.project_fix(n,e)
                 self.assertEqual(model,"local")
@@ -108,5 +108,20 @@ class Compound(unittest.TestCase):
             self.assertEqual(send("reply",key="a"*32,episode=event,answer="Istirahat").status_code,409)
             send("reply",key=key,episode=event,answer="Sedang bekerja").raise_for_status()
             self.assertEqual(status()["response"],"Sedang bekerja")
-            send("inside",key=key,sequence=44,unavailable=True).raise_for_status()
+            with patch.object(radius,"monotonic",return_value=t+1250):
+                send("inside",key=key,sequence=44,unavailable=True).raise_for_status()
             self.assertNotIn("confirmation",status())
+
+            # An eligible coarse fix shows the avatar, never an idle event.
+            def coarse(seq, accuracy):
+                n,e=wara.local((357,643))
+                age=1260+(seq-45)*12
+                with patch.object(radius,"time",return_value=ts/1000+age), patch.object(radius,"monotonic",return_value=t+age):
+                    return send("inside",key=key,sequence=seq,position=dict(east=e,north=n,accuracy=accuracy,sampled=ts+age*1000))
+            coarse(45,16).raise_for_status()
+            self.assertNotIn("position",status())
+            coarse(46,16).raise_for_status()
+            self.assertIsNotNone(status()["position"]["axes"])
+            self.assertNotIn("still",status())
+            self.assertEqual(coarse(47,20).status_code,403)
+            self.assertNotIn("position",status())

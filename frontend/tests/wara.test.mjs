@@ -38,7 +38,13 @@ test('north/east inverse and independent checks',()=>{
 
 test('full compound, uncertainty, privacy and no outgoing coordinates on rejection',async()=>{
   const {locateWara}=await import('../src/waraGeometry.js');
-  const live={...plan,scope:'compound-v2',maxAccuracy:30,margin:11,localMargin:3,policy:'wara-v8.1',
+  const live={...plan,scope:'compound-v2',margin:11,localMargin:3,policy:'wara-v12-area',
+    fits:[
+      {"triangle":[[135.7512491,49.9881858],[-31.8486192,123.6397638],[20.9403081,1.6101897]],"matrixXY1_to_NE_m":[[-0.421347400459806,0.19544970934360523],[-0.08292196865742428,-0.4162785444519633],[223.18938168045912,77.63991920463276]]},
+      {"triangle":[[-31.8486192,123.6397638],[-154.9969818,-49.5154186],[20.9403081,1.6101897]],"matrixXY1_to_NE_m":[[-0.437506900977605,0.25358856267415036],[-0.09554069283798994,-0.3708787405691366],[234.47131212238565,37.049648575530405]]},
+      {"triangle":[[-154.9969818,-49.5154186],[51.0943519,-124.112531],[20.9403081,1.6101897]],"matrixXY1_to_NE_m":[[-0.33104479699252026,0.1642459163137801],[-0.191486411029348,-0.29036141046486624],[227.03019259692098,43.29421152707596]]},
+      {"triangle":[[51.0943519,-124.112531],[135.7512491,49.9881858],[20.9403081,1.6101897]],"matrixXY1_to_NE_m":[[-0.322575531934486,0.11522131524413812],[-0.1839034986710064,-0.3342553316925528],[220.75521858498945,79.61709144042632]]}
+    ],
     minScale:0.326,triangles:[[0,1,4],[1,3,4],[3,2,4],[2,0,4]],
     controls:[[178,150,135.7512491,49.9881858],[574,159,-31.8486192,123.6397638],
       [149.16,660.92,51.0943519,-124.112531],[730.2,732.68,-154.9969818,-49.5154186],
@@ -46,8 +52,8 @@ test('full compound, uncertainty, privacy and no outgoing coordinates on rejecti
     privateAreas:[...plan.privateAreas,[[646,230],[711,222],[718,296],[652,303]]],
     anchors:[[178,150,12.09],[574,159,11.22],[149.16,660.92,8.48],[730.2,732.68,7.61],[345,425,15.81],[393.12,681.44,2.87]],
     projection:{...projection,referenceLatLon:[0,0]}};
-  for (const [x,y,accuracy,status] of [[660,691,5,'inside'],[660,691,12,'edge'],[660,345,28,'private'],[622,200,5,'inside'],[600,175,5,'private'],[660,345,40,'weak'],[660,370,20,'inside'],
-    [420,645,10,'inside'],[660,345,80,'weak'],[660,345,0,'weak'],[406,694,3,'edge'],
+  for (const [x,y,accuracy,status] of [[660,691,5,'inside'],[660,691,12,'edge'],[660,345,28,'private'],[622,200,5,'inside'],[600,175,5,'private'],[660,345,40,'edge'],[357,643,16,'inside'],[357,643,20,'edge'],[294,616,8,'inside'],[660,370,20,'inside'],
+    [420,645,10,'inside'],[660,345,80,'edge'],[660,345,0,'weak'],[406,694,3,'edge'],
     [444,402,3,'private'],[406,538,3,'private'],[200,780,3,'outside']]){
     const [latitude,longitude]=local([x,y],projection).map((a,i)=>a/projection.metresPerDegreeLatLon[i]);
     const result=locateWara({latitude,longitude,accuracy},live);

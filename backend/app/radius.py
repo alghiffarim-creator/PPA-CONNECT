@@ -207,7 +207,7 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         record = Presence(session, data.key, now + delay, data.sequence, old.precise,
                           point, sampled, first, first_sample, stationary=old.stationary)
         prompt = None
-        if wara.LIVE and point and not old.stationary:
+        if wara.LIVE and point and not old.stationary and point["accuracy"] <= 5:
             ep = old.episode
             # Keep only the current episode in the expiring share, never a trail.
             if not ep or sampled-old.sampled > TTL*1000:

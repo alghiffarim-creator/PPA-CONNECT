@@ -83,7 +83,7 @@ export function RadiusShare({auth, home}) {
 
   async function start() {
     const plan = info?.plan;
-    if (plan?.policy !== 'wara-v8.1') {
+    if (plan?.policy !== 'wara-v12-area') {
       setMessage('Peta berubah. Muat ulang halaman sebelum berbagi.');
       return;
     }
@@ -169,7 +169,7 @@ export function RadiusShare({auth, home}) {
           }
           tone.start();tone.stop(t+2);
         }
-        if (valid) setMessage(result.visible ? 'Berbagi aktif · Mess Wara · GPS '+quality
+        if (valid) setMessage(result.visible ? (accuracy>5?'Foto tampil sebagai perkiraan · Hitungan diam nonaktif · GPS ':'Berbagi aktif · Mess Wara · GPS ')+quality
           : 'Bacaan pertama diterima. Tunggu konfirmasi GPS berikutnya.');
       } catch {if (sequence === run.sequence) fail();}
       finally {if (sequence === run.sequence) run.pending = false;}
@@ -221,7 +221,7 @@ export function RadiusShare({auth, home}) {
   if (!home || !info?.shift) return null;
   return <section className="radius-share location-start">
     <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
-      <p>Radar V12 · Cakupan seluruh kompleks di dalam pagar Mess Wara. Pin disembunyikan di area privat atau jika GPS belum pasti. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
+      <p>Radar V12 · Cakupan seluruh kompleks di dalam pagar Mess Wara. Saat GPS melemah, foto tetap tampil sebagai perkiraan jika seluruh jangkauan GPS dan margin aman dari pagar dan zona privat. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
       <p>Setelah 20 menit tanpa perpindahan terukur, admin dapat meminta konfirmasi selama tab aktif.</p>
       <label><input type="checkbox" checked={stationary} onChange={e=>setStationary(e.target.checked)}/> Tugas stasioner · tanpa hitungan diam</label>
       <label><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)}/> Izinkan nada konfirmasi di tab ini</label>

@@ -43,13 +43,17 @@ function Portrait({person}) {
       : initials}</span>;
 }
 
+function quality(position) {
+  return position.accuracy > 15 ? 'Perkiraan luas' : position.accuracy > 5 ? 'Perkiraan' : 'GPS baik';
+}
+
 function Marker({person, selected, select, offset}) {
   const {x, y, zone} = person.position;
-  return <button type="button" className="map-person" data-check={person.confirmation && !person.response ? "alert" : undefined} data-estimate={person.position.accuracy > 5} data-model={person.position.model} data-shift={person.id} aria-pressed={selected}
+  return <button type="button" className="map-person" data-check={person.confirmation && !person.response ? "alert" : undefined} data-estimate={person.position.accuracy > 5} data-wide={person.position.accuracy > 15} data-model={person.position.model} data-shift={person.id} aria-pressed={selected}
     style={{translate:offset+'px 0',left: (x-120) / 680 * 100 + '%', top: (y-10) / 790 * 100 + '%'}}
-    aria-label={person.name + ', ' + zone} onClick={() => select(person.id)}>
+    aria-label={person.name + ', ' + quality(person.position) + ', ' + zone} onClick={() => select(person.id)}>
     <Portrait person={person}/>
-    <b>{person.name.split(' ')[0]}</b>
+    <b>{person.name.split(' ')[0]}{person.position.accuracy>5 && ' · ±'+person.position.accuracy+' m'}</b>
   </button>;
 }
 
@@ -83,11 +87,25 @@ function SharingStatus({person, sent}) {
   return <div className="wara-presence" data-state={state}>
     <Portrait person={person}/>
     <div><strong>{person.name}</strong>
-      <div className="wara-state">{sharingLabels[state]}</div>
+      <div className="wara-state">{state==='visible' && person.position ? quality(person.position)+' · ±'+person.position.accuracy+' m' : sharingLabels[state]}</div>
       {person.radius_seconds > elapsed && person.update_age != null &&
         <div>Update {Math.floor(person.update_age+elapsed)} detik lalu</div>}
     </div>
   </div>;
+}
+
+function rangePoints(estimate,plan) {
+    if (!estimate?.radius || !plan.matrixXY1_to_NE_m) return null;
+    const [north,east] = local([estimate.x,estimate.y],plan);
+    return Array.from({length:64},(_,i)=>{
+      const a=i*Math.PI/32;
+      if (estimate.axes) {
+        const [u,v]=estimate.axes;
+        return [estimate.x,estimate.y].map((x,j)=>x+u[j]*Math.cos(a)+v[j]*Math.sin(a));
+      }
+      if (estimate.radiusPt) return [estimate.x+estimate.radiusPt*Math.cos(a),estimate.y+estimate.radiusPt*Math.sin(a)];
+      return fromLocal([north+estimate.radius*Math.cos(a),east+estimate.radius*Math.sin(a)],plan);
+    }).join(' ');
 }
 
 function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, scan}) {
@@ -135,15 +153,6 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
     }
     placed.push([x+dx,y]);offsets.set(p.id,dx);
   });
-  const outline = React.useMemo(()=>{
-    if (!estimate?.radius || !plan.matrixXY1_to_NE_m) return null;
-    const [north,east] = local([estimate.x,estimate.y],plan);
-    return Array.from({length:64},(_,i)=>{
-      const a=i*Math.PI/32;
-      if (estimate.radiusPt) return [estimate.x+estimate.radiusPt*Math.cos(a),estimate.y+estimate.radiusPt*Math.sin(a)];
-      return fromLocal([north+estimate.radius*Math.cos(a),east+estimate.radius*Math.sin(a)],plan);
-    }).join(' ');
-  },[estimate,plan]);
   return <section className="radar-map">
     <header><strong>Mess Adaro Wara</strong><div>
       <button disabled={zoom === 1} onClick={() => setZoom(zoom - .5)} aria-label="Perkecil">−</button>
@@ -152,10 +161,10 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
     </div></header>
     <details className="radius-roster"><summary>{active.length} berbagi · {visible.length} pin terlihat · Info GPS</summary>
 
-      <p>{enabled ? 'Ketuk pin untuk melihat perkiraan jangkauan GPS. Pin disembunyikan bila lingkaran menyentuh pagar atau zona privat.' : 'Konfigurasi zona belum tersedia.'}</p>
+      <p>{enabled ? 'Kuning untuk perkiraan di atas ±5 m dan oranye di atas ±15 m. Garis menunjukkan jangkauan GPS beserta margin denah. Pin disembunyikan bila jangkauan menyentuh pagar atau zona privat.' : 'Konfigurasi zona belum tersedia.'}</p>
       <div className="wara-legend" aria-label="Status berbagi">
-        <span>Pin terlihat</span><span>Menunggu atau belum pasti</span>
-        <span>GPS tidak tersedia</span><span>Berbagi nonaktif</span>
+        <span>GPS baik</span><span>Perkiraan</span><span className="wide-key">Perkiraan luas</span>
+        
       </div>
       {enabled && plan.checkErrorsM && <details><summary>Margin lokal {plan.localMargin} m · Global {plan.margin}–{plan.maxMargin} m</summary>
         <p>Kalibrasi lokal K1–K5. Selisih uji lokal U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Di luar segitiga, posisi memakai perkiraan global. Margin adalah parameter filter, bukan jaminan akurasi GPS. Selisih di lokasi lain bisa lebih besar.</p>
@@ -173,7 +182,11 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
               <path transform="rotate(54)" d="M0 0 H540" stroke="#00866e" strokeWidth="2"/></g></g>}
             <circle className={scan?'live-wave':''} cx={cx} cy={cy} r="20" fill="none" stroke="#0d9488" strokeWidth="2"/>
             <polygon points={plan.fence.join(' ')} fill="#16b981" fillOpacity=".035" stroke="#007354" strokeWidth="2" strokeDasharray="6 3"/>
-            {outline && <polygon data-gps-range="" points={outline} fill="#0284c7" fillOpacity=".18" stroke="#0369a1" strokeWidth="2"/>}
+            {visible.filter(p=>p.id===selected || p.position.accuracy>5).map(p=>{
+              const tone=p.position.accuracy>15?'#cd540b':p.position.accuracy>5?'#aa7400':'#0369a1';
+              return <polygon key={p.id} data-gps-range="" points={rangePoints(p.position,plan)}
+                fill={tone} fillOpacity={p.id===selected ? .19 : .09} stroke={tone} strokeDasharray={p.id===selected?'none':'6 4'} strokeWidth="2"/>;
+            })}
           </g>
           {visible.map(p=>offsets.get(p.id)!==0 && <line key={p.id} x1={p.position.x} y1={p.position.y} x2={p.position.x+offsets.get(p.id)/scale} y2={p.position.y} stroke="#213b55" strokeWidth="2"/>)}
           <circle cx={cx} cy={cy} r="6" stroke="white" strokeWidth="2" fill="#ea681f"/>
@@ -183,9 +196,10 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
     </div>
     <footer aria-live="polite">
       {person ? <div className="map-detail">
-        <strong>{person.name} · {person.position.zone}</strong>
+        <strong>{person.name} · {quality(estimate)} · {person.position.zone}</strong>
         <span>{person.assignment} · {person.start}–{person.end} WITA</span>
         <span>Akurasi HP ±{person.position.accuracy} m · Margin peta {estimate.margin} m · Radius perkiraan {Math.ceil(estimate.radius)} m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
+        {estimate.accuracy>5 && <span>Lokasi perkiraan · Penghitung diam nonaktif</span>}
         {person.confirmation && <div className="wara-check"><strong>{person.response || 'Perlu konfirmasi'} · {Math.floor(person.still/60)} menit tanpa perpindahan terukur</strong>
           {!person.response && <><select aria-label="Alasan" value={reason} onChange={e=>choose(e.target.value)}><option>Konfirmasi tugas</option><option>Pemeriksaan kondisi</option></select>
           <button disabled={pending} onClick={()=>confirmTask(person)}>Deringkan HP</button></>}
