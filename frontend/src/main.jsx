@@ -102,7 +102,7 @@ function App(){
  const [page,setPage]=useState(()=>{const p=new URLSearchParams(location.search).get('open');return ['chat','calls','groups','tasks'].includes(p)?p:'home'}),[users,setUsers]=useState([]),[messages,setMessages]=useState([]),[selected,setSelected]=useState(null),[mobileChat,setMobileChat]=useState(false),[menu,setMenu]=useState(false),[search,setSearch]=useState('');
  const [text,setText]=useState(''),[file,setFile]=useState(null),[status,setStatus]=useState('connecting'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[sending,setSending]=useState(false),[showCreate,setShowCreate]=useState(false),[form,setForm]=useState(blank),[login,setLogin]=useState({email:'',password:'',otp:''}),[password,setPassword]=useState({current_password:'',new_password:'',otp:''}),[notice,setNotice]=useState('');
  const [unread,setUnread]=useState({}),[typers,setTypers]=useState({}),[alerts,setAlerts]=useState(false),[incoming,setIncoming]=useState(null),[focused,setFocused]=useState(!document.hidden&&document.hasFocus());
- const wsRef=useRef(null),unreadSeq=useRef(0),activeView=useRef({}),typingTimer=useRef(null),typingLast=useRef(0),typingPeer=useRef(undefined),seen=useRef(new Set()),readSent=useRef({});
+ const wsRef=useRef(null),unreadSeq=useRef(0),unreadJob=useRef(null),activeView=useRef({}),typingTimer=useRef(null),typingLast=useRef(0),typingPeer=useRef(undefined),seen=useRef(new Set()),readSent=useRef({});
  const totalUnread=Object.values(unread).reduce((a,b)=>a+b,0);const keyOf=id=>String(id??0);
  activeView.current={page,mobileChat,focused,selected};
  const input=useRef(null),bottom=useRef(null),choice=useRef(null),generation=useRef(0);const tr=(id,en)=>lang==='id'?id:en;
@@ -114,14 +114,32 @@ function App(){
  useEffect(()=>{let alive=true;localStorage.removeItem('ppa_token');localStorage.removeItem('ppa_user');fetch('/api/auth/me',{credentials:'same-origin',cache:'no-store'}).then(async r=>{if(r.ok){const d=await r.json();if(alive){setUser(d);setToken(String(d.id))}}}).catch(()=>{if(alive)setError('Server tidak dapat dijangkau.')}).finally(()=>{if(alive)setChecking(false)});return()=>{alive=false}},[]);
  function clearSession(){sessionEpoch.current++;setVisit(null);setNeedOTP(false);setPollOpen(false);setHistorySearch('');setShowHistorySearch(false);pushActive.current=false;disableBrowserPush();setReply(null);setPinned(null);stopTyping();unreadSeq.current++;setUnread({});setTypers({});setIncoming(null);setAlerts(false);seen.current.clear();readSent.current={};localStorage.removeItem('ppa_token');localStorage.removeItem('ppa_user');generation.current++;setToken('');setUser(null);setUsers([]);setMessages([]);setSelected(null);choice.current=null;setPage('home');setText('');setFile(null);setError('');setNotice('');setMenu(false);setMobileChat(false);setLogin({email:'',password:'',otp:''});setPassword({current_password:'',new_password:'',otp:''});setShowPassword(false)}
  async function logout(){try{await calls.session?.finish();const r=await fetch('/api/auth/logout',{method:'POST',credentials:'same-origin',headers:{'X-PPA-Client':'web','X-PPA-User':token}});if(!r.ok&&r.status!==401)throw Error('Logout belum berhasil. Coba lagi.');clearSession()}catch(e){setError(e.message||'Logout gagal. Periksa koneksi.')}}
- async function auth(path,opts={},session=token){const epoch=sessionEpoch.current;const r=await fetch(API+path,{...opts,credentials:'same-origin',cache:'no-store',headers:{...(opts.body instanceof FormData?{}:{'Content-Type':'application/json'}),'X-PPA-Client':'web',...(session?{'X-PPA-User':session}:{}),...opts.headers}});const d=await r.json().catch(()=>({}));if(!r.ok){if(r.status===401&&session&&epoch===sessionEpoch.current&&path!='/api/auth/login'){clearSession();setError(tr('Sesi berakhir. Silakan masuk kembali.','Session expired. Sign in again.'))}const e=Error(typeof d.detail==='string'?d.detail:'Permintaan gagal ('+r.status+')');e.status=r.status;throw e}if(epoch!==sessionEpoch.current)throw Error('Sesi berubah.');return d}
+ async function auth(path,opts={},session=token){const epoch=sessionEpoch.current;
+   if(!opts.method && typeof AbortSignal.timeout==='function'){
+     const timeout=AbortSignal.timeout(20000);
+     if(!opts.signal)opts={...opts,signal:timeout};
+     else if(typeof AbortSignal.any==='function')opts={...opts,signal:AbortSignal.any([opts.signal,timeout])};
+   }
+   const r=await fetch(API+path,{...opts,credentials:'same-origin',cache:'no-store',headers:{...(opts.body instanceof FormData?{}:{'Content-Type':'application/json'}),'X-PPA-Client':'web',...(session?{'X-PPA-User':session}:{}),...opts.headers}});const d=await r.json().catch(()=>({}));if(!r.ok){if(r.status===401&&session&&epoch===sessionEpoch.current&&path!='/api/auth/login'){clearSession();setError(tr('Sesi berakhir. Silakan masuk kembali.','Session expired. Sign in again.'))}const e=Error(typeof d.detail==='string'?d.detail:'Permintaan gagal ('+r.status+')');e.status=r.status;throw e}if(epoch!==sessionEpoch.current)throw Error('Sesi berubah.');return d}
  useEffect(()=>{if(!token||!user)return;let alive=true;async function check(){try{const r=await navigator.serviceWorker?.getRegistration('/');const sub=await r?.pushManager?.getSubscription();const d=sub?await auth('/api/push/status',{method:'POST',body:JSON.stringify({endpoint:sub.endpoint})}):null;if(alive)pushActive.current=!!d?.registered&&window.Notification?.permission==='granted'}catch{if(alive)pushActive.current=false}}check();window.addEventListener('focus',check);return()=>{alive=false;window.removeEventListener('focus',check)}},[token,user?.id]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('ppa_theme',theme);document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme==='ppa'?'#bd1729':theme==='light'?'#edf2f8':'#101d2e')},[theme]);useEffect(()=>{document.documentElement.lang=lang;localStorage.setItem('ppa_lang',lang)},[lang]);
  const calls=useCalls(user?.id,auth,()=>{if(!document.hidden||!pushActive.current)chime(true)});
  const historyPath=(id)=>'/api/messages'+(id==null?'':'?recipient_id='+id);
  function belongs(m,id,uid){return id==null?m.recipient_id==null:((m.sender_id===uid&&m.recipient_id===id)||(m.sender_id===id&&m.recipient_id===uid))}
  function isViewing(id){const v=activeView.current;return v.page==='chat'&&v.selected===id&&v.focused&&(!matchMedia('(max-width: 800px)').matches||v.mobileChat)}
- async function refreshUnread(){const seq=++unreadSeq.current;try{const d=await auth('/api/messages/unread');if(seq===unreadSeq.current)setUnread(d.counts||{})}catch{}}
+ async function refreshUnread(){
+   const current=unreadJob.current;
+   if(current && current.seq===unreadSeq.current){current.again=true;return current.promise}
+   const job={seq:++unreadSeq.current,again:false};
+   unreadJob.current=job;
+   job.promise=auth('/api/messages/unread').then(d=>{
+     if(job.seq===unreadSeq.current)setUnread(d.counts||{});
+   }).catch(()=>{job.again=false}).finally(()=>{
+     if(unreadJob.current===job)unreadJob.current=null;
+     if(job.again && job.seq===unreadSeq.current)refreshUnread();
+   });
+   return job.promise;
+ }
  function emitTyping(id,active){const ws=wsRef.current;if(ws?.readyState===1)ws.send(JSON.stringify({type:'typing',recipient_id:id,active}))}
  function stopTyping(){clearTimeout(typingTimer.current);if(typingPeer.current!==undefined)emitTyping(typingPeer.current,false);typingPeer.current=undefined;typingLast.current=0}
  function typeText(value){setText(value);if(!value.trim()){stopTyping();return}if(typingPeer.current!==selected){stopTyping();typingPeer.current=selected}const now=Date.now();if(now-typingLast.current>=1000){emitTyping(selected,true);typingLast.current=now}clearTimeout(typingTimer.current);typingTimer.current=setTimeout(stopTyping,2600)}
@@ -129,9 +147,48 @@ function App(){
  useEffect(()=>{if(page!=='chat'||!focused||(matchMedia('(max-width: 800px)').matches&&!mobileChat))stopTyping()},[page,focused,mobileChat]);
  useEffect(()=>{const timer=setInterval(()=>setTypers(old=>{const now=Date.now();const next=Object.fromEntries(Object.entries(old).filter(([,v])=>v.until>now));return Object.keys(next).length===Object.keys(old).length?old:next}),1000);return()=>clearInterval(timer)},[]);
  useEffect(()=>{if(!incoming)return;const t=setTimeout(()=>setIncoming(null),6500);return()=>clearTimeout(t)},[incoming]);
- useEffect(()=>{if(!token||!user)return;let stopped=false,ws,retry,ping;const uid=user.id;const loadUsers=()=>auth('/api/users').then(d=>{if(!stopped){setUsers(d);const self=d.find(u=>u.id===uid);if(self){setUser(self);}}}).catch(e=>{if(!stopped)setError(e.message)});loadUsers();refreshUnread();const usersTimer=setInterval(loadUsers,15000);function sync(){const id=choice.current,gen=generation.current;auth('/api/chat/pin'+(id==null?'':'?recipient_id='+id)).then(d=>{if(!stopped&&gen===generation.current)setPinned(d.message)}).catch(()=>{});auth(historyPath(id)).then(d=>{if(!stopped&&gen===generation.current)setMessages(old=>merge(old,d))}).catch(()=>{});refreshUnread()}const poll=setInterval(sync,4000);function connect(){if(stopped)return;setStatus('connecting');const base=API||location.origin;ws=new WebSocket(base.replace(/^http/,'ws')+'/ws');wsRef.current=ws;ws.onopen=()=>{if(stopped)return;ws.send(JSON.stringify({cookie:true,user_id:uid}));ping=setInterval(()=>{if(ws.readyState===1)ws.send(JSON.stringify({type:'ping'}))},25000)};ws.onmessage=e=>{if(stopped)return;try{const m=JSON.parse(e.data);if(m.type==='system'){setStatus('online');sync();calls.refresh()}else if(m.type==='call_changed'){calls.refresh()}else if(m.type==='read_sync'){refreshUnread()}else if(m.type==='typing'&&m.sender_id!==uid){const k=keyOf(m.recipient_id===null?null:m.sender_id)+':'+m.sender_id;setTypers(old=>{const next={...old};if(m.active)next[k]={name:m.sender_name,peer:m.recipient_id===null?null:m.sender_id,until:Date.now()+4500};else delete next[k];return next})}else if(m.type==='message_update'){if(belongs(m,choice.current,uid))setMessages(old=>merge(old,[m]));if(m.deleted)setPinned(old=>old?.id===m.id?null:old);refreshUnread()}else if(m.type==='chat'){if(m.recipient_id===uid&&ws.readyState===1)ws.send(JSON.stringify({type:'delivered',id:m.id}));if(belongs(m,choice.current,uid))setMessages(old=>merge(old,[m]));if(m.sender_id!==uid&&!seen.current.has(m.id)){seen.current.add(m.id);if(seen.current.size>1000)seen.current.delete(seen.current.values().next().value);const peer=m.recipient_id===null?null:m.sender_id;if(!isViewing(peer)){if(!document.hidden||!pushActive.current)chime();setIncoming({peer,name:m.sender_name,body:m.body||m.attachment?.filename||'Pesan baru'})}}refreshUnread()}}catch{}};ws.onclose=()=>{clearInterval(ping);if(!stopped){setStatus('fallback');retry=setTimeout(connect,3000)}};ws.onerror=()=>{if(!stopped)setStatus('fallback')}}connect();return()=>{stopped=true;clearTimeout(retry);clearInterval(ping);clearInterval(poll);clearInterval(usersTimer);stopTyping();ws?.close();wsRef.current=null;unreadSeq.current++}},[token,user?.id]);
+ useEffect(()=>{if(!token||!user)return;let stopped=false,ws,retry,ping;const uid=user.id;let online=false,attempt=0,poll,busy=false,loadingUsers=false,failures=0;
+ const loadUsers=async()=>{
+   if(loadingUsers||document.hidden||stopped)return;
+   loadingUsers=true;
+   try{
+     const d=await auth('/api/users');
+     if(!stopped){setUsers(d);const self=d.find(u=>u.id===uid);if(self)setUser(self)}
+   }catch(e){if(!stopped)setError(e.message)}
+   finally{loadingUsers=false}
+ };
+ function scheduleSync(){
+   clearTimeout(poll);
+   if(!stopped&&!document.hidden)
+     poll=setTimeout(sync,Math.min(60000,(online?30000:5000)*2**failures)+Math.random()*900);
+ }
+ async function sync(){
+   if(stopped||busy||document.hidden)return;
+   busy=true;
+   const id=choice.current,gen=generation.current;
+   try{
+     const jobs=[refreshUnread()];
+     if(!online||activeView.current.page==='chat'){
+       jobs.push(auth('/api/chat/pin'+(id==null?'':'?recipient_id='+id)).then(d=>{
+         if(!stopped&&gen===generation.current)setPinned(d.message);
+       }),auth(historyPath(id)).then(d=>{
+         if(!stopped&&gen===generation.current)setMessages(old=>merge(old,d));
+       }));
+     }
+     const results=await Promise.allSettled(jobs);
+     failures=results.some(r=>r.status==='rejected')?Math.min(4,failures+1):0;
+   }finally{busy=false;scheduleSync()}
+ }
+ function resume(){
+   if(document.hidden){clearTimeout(poll);return}
+   loadUsers();sync();
+ }
+ document.addEventListener('visibilitychange',resume);
+ loadUsers();refreshUnread();scheduleSync();
+ const usersTimer=setInterval(loadUsers,30000);
+ function connect(){if(stopped)return;setStatus('connecting');const base=API||location.origin;ws=new WebSocket(base.replace(/^http/,'ws')+'/ws');wsRef.current=ws;ws.onopen=()=>{if(stopped)return;ws.send(JSON.stringify({cookie:true,user_id:uid}));ping=setInterval(()=>{if(ws.readyState===1)ws.send(JSON.stringify({type:'ping'}))},25000)};ws.onmessage=e=>{if(stopped)return;try{const m=JSON.parse(e.data);if(m.type==='system'){setStatus('online');online=true;if(attempt)sync();else scheduleSync();attempt=0;calls.refresh()}else if(m.type==='call_changed'){calls.refresh()}else if(m.type==='read_sync'){refreshUnread()}else if(m.type==='typing'&&m.sender_id!==uid){const k=keyOf(m.recipient_id===null?null:m.sender_id)+':'+m.sender_id;setTypers(old=>{const next={...old};if(m.active)next[k]={name:m.sender_name,peer:m.recipient_id===null?null:m.sender_id,until:Date.now()+4500};else delete next[k];return next})}else if(m.type==='message_update'){if(belongs(m,choice.current,uid))setMessages(old=>merge(old,[m]));if(m.deleted)setPinned(old=>old?.id===m.id?null:old);refreshUnread()}else if(m.type==='chat'){if(m.recipient_id===uid&&ws.readyState===1)ws.send(JSON.stringify({type:'delivered',id:m.id}));if(belongs(m,choice.current,uid))setMessages(old=>merge(old,[m]));if(m.sender_id!==uid&&!seen.current.has(m.id)){seen.current.add(m.id);if(seen.current.size>1000)seen.current.delete(seen.current.values().next().value);const peer=m.recipient_id===null?null:m.sender_id;if(!isViewing(peer)){if(!document.hidden||!pushActive.current)chime();setIncoming({peer,name:m.sender_name,body:m.body||m.attachment?.filename||'Pesan baru'})}}refreshUnread()}}catch{}};ws.onclose=()=>{clearInterval(ping);if(!stopped){online=false;setStatus('fallback');if(!attempt)scheduleSync();retry=setTimeout(connect,Math.min(30000,2000*2**Math.min(attempt++,4))+Math.random()*1000)}};ws.onerror=()=>{if(!stopped)setStatus('fallback')}}connect();return()=>{stopped=true;clearTimeout(retry);clearInterval(ping);clearTimeout(poll);document.removeEventListener('visibilitychange',resume);clearInterval(usersTimer);stopTyping();ws?.close();wsRef.current=null;unreadSeq.current++}},[token,user?.id]);
  useEffect(()=>{if(!token||!user||!isViewing(selected))return;const last=messages.filter(m=>m.sender_id!==user.id&&belongs(m,selected,user.id)).at(-1)?.id;const key=keyOf(selected);if(!last||last<=(readSent.current[key]||0))return;const gen=generation.current;readSent.current[key]=last;auth('/api/messages/read',{method:'POST',body:JSON.stringify({recipient_id:selected,through_id:last})}).then(()=>refreshUnread()).catch(()=>{if(gen===generation.current&&readSent.current[key]===last)delete readSent.current[key]})},[token,user?.id,selected,page,mobileChat,focused,messages]);
- useEffect(()=>{if(!token||!user)return;let active=true;setLoading(true);auth('/api/chat/pin'+(selected==null?'':'?recipient_id='+selected)).then(d=>{if(active)setPinned(d.message)}).catch(()=>{});auth(historyPath(selected)).then(d=>{if(active)setMessages(old=>merge(old,d))}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[token,selected,user?.id]);
+ useEffect(()=>{if(!token||!user||page!=='chat')return;let active=true;setLoading(true);auth('/api/chat/pin'+(selected==null?'':'?recipient_id='+selected)).then(d=>{if(active)setPinned(d.message)}).catch(()=>{});auth(historyPath(selected)).then(d=>{if(active)setMessages(old=>merge(old,d))}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[token,selected,user?.id,page==='chat']);
  useEffect(()=>{bottom.current?.scrollIntoView({block:'end',behavior:'instant'})},[messages.length,selected,mobileChat,Object.keys(typers).length]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),3000);return()=>clearTimeout(timer)},[notice]);
  function select(id){setPollOpen(false);setHistorySearch('');setShowHistorySearch(false);stopTyping();setAlerts(false);setIncoming(null);if(choice.current!==id){choice.current=id;generation.current++;setSelected(id);setMessages([]);setReply(null);setPinned(null);setText('');setFile(null)}setMobileChat(true);setPage('chat');setMenu(false)}

@@ -9,6 +9,7 @@ from .passwords import hash_password, verify_password, PREFIX as ARGON_PREFIX
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from pydantic import BaseModel
+from sqlalchemy.exc import TimeoutError as PoolTimeout, OperationalError
 from sqlalchemy import create_engine, Column, Integer, String, Boolean, DateTime, Text, and_, or_, ForeignKey, func, case
 from sqlalchemy.orm import declarative_base, sessionmaker, Session, object_session
 from starlette.background import BackgroundTask
@@ -44,7 +45,10 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
 
 connect_args = {"check_same_thread": False} if DATABASE_URL.get_backend_name() == "sqlite" else {"prepare_threshold":None,"connect_timeout":10}
-engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True, hide_parameters=True, **({"pool_size":3,"max_overflow":2,"pool_recycle":300} if DATABASE_URL.get_backend_name()=="postgresql" else {}))
+# Per process. Leave capacity for WebSockets and background work.
+DB_SLOTS = asyncio.BoundedSemaphore(8) if DATABASE_URL.get_backend_name()=="postgresql" else None
+DB_WAIT = 3
+engine = create_engine(DATABASE_URL, connect_args=connect_args, pool_pre_ping=True, hide_parameters=True, **({"pool_size":6,"max_overflow":4,"pool_timeout":DB_WAIT,"pool_recycle":300} if DATABASE_URL.get_backend_name()=="postgresql" else {}))
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
 
@@ -184,10 +188,29 @@ def session_credentials(request: Request, creds: Optional[HTTPAuthorizationCrede
     return HTTPAuthorizationCredentials(scheme='Bearer',credentials=cookie)
 
 
-def db_session():
-    db = SessionLocal()
-    try: yield db
-    finally: db.close()
+BUSY = "Layanan sedang sibuk. Coba lagi sebentar."
+
+@app.exception_handler(PoolTimeout)
+async def pool_busy(request, exc):
+    return JSONResponse({"detail": BUSY}, status_code=503, headers={"Retry-After": "3"})
+
+async def db_session():
+    # Queue before occupying a worker. Never replay writes on timeout.
+    slots = DB_SLOTS
+    if slots is not None:
+        try:
+            await asyncio.wait_for(slots.acquire(), timeout=DB_WAIT)
+        except asyncio.TimeoutError:
+            raise HTTPException(503, BUSY, headers={"Retry-After": "3"}) from None
+    try:
+        db = SessionLocal()
+        try:
+            yield db
+        finally:
+            await run_in_threadpool(db.close)
+    finally:
+        if slots is not None:
+            slots.release()
 
 
 # Perform comparable work on unknown accounts; no username enumeration via a fast failure.
@@ -406,25 +429,60 @@ def safe_storage(root, key):
     return path
 
 def serialize_message(db, m):
-    sender = db.get(User, m.sender_id)
-    extra = db.get(MessageExtra,m.id)
-    deleted = bool(extra and extra.deleted)
-    a = None if deleted else db.query(Attachment).filter_by(message_id=m.id).first()
-    reply = None
-    if extra and extra.reply_id and not deleted:
-        parent=db.get(Message,extra.reply_id)
-        if parent and same_conversation(parent,m.sender_id,m.recipient_id):
-            pe=db.get(MessageExtra,parent.id); pa=db.query(Attachment).filter_by(message_id=parent.id).first()
-            ps=db.get(User,parent.sender_id)
-            reply={"id":parent.id,"name":ps.name if ps else "Pengguna","body":"Pesan dihapus" if pe and pe.deleted else (parent.body or (pa.filename if pa else "Pesan"))[:180]}
-    receipts="sent"
-    if m.recipient_id is not None:
-        read=db.get(ReadCursor,(m.recipient_id,m.sender_id));delivery=db.get(DeliveryReceipt,(m.id,m.recipient_id))
-        if read and read.last_id>=m.id: receipts="read"
-        elif delivery: receipts="delivered"
-    reactions=[] if deleted else [{"user_id":r.user_id,"emoji":r.emoji} for r in db.query(Reaction).filter_by(message_id=m.id).all()]
-    poll = db.query(social.Poll.id).filter_by(message_id=m.id).first() if not deleted else None
-    return {"poll_id":poll[0] if poll else None,"type":"chat", "id":m.id,"sender_id":m.sender_id,"sender_name":sender.name if sender else "Pengguna", "recipient_id":m.recipient_id,"body":"" if deleted else m.body,"room":m.room,"created_at":m.created_at.replace(tzinfo=timezone.utc).isoformat(), "attachment": {"id":a.id,"filename":a.filename,"media_type":a.media_type,"size":a.size} if a else None,"reply":reply,"forwarded":bool(extra and extra.forwarded and not deleted),"edited":bool(extra and extra.edited and not deleted),"deleted":deleted,"receipt":receipts,"reactions":reactions}
+    return serialize_messages(db, [m])[0]
+
+
+def serialize_messages(db, rows, deliver_to=None):
+    """Load related records once per authorized page, including one level of replies."""
+    if not rows:
+        return []
+    messages = {m.id: m for m in rows}
+    ids = set(messages)
+    extras = {e.message_id:e for e in db.query(MessageExtra).filter(MessageExtra.message_id.in_(ids))}
+    missing = {e.reply_id for e in extras.values() if e.reply_id and not e.deleted} - ids
+    if missing:
+        messages.update({m.id:m for m in db.query(Message).filter(Message.id.in_(missing))})
+        extras.update({e.message_id:e for e in db.query(MessageExtra).filter(MessageExtra.message_id.in_(missing))})
+    authors = {m.sender_id for m in messages.values()}
+    names = dict(db.query(User.id, User.name).filter(User.id.in_(authors)).all())
+    files = {a.message_id:a for a in db.query(Attachment).filter(Attachment.message_id.in_(messages.keys()))}
+    reactions_by_id = {}
+    for r in db.query(Reaction).filter(Reaction.message_id.in_(ids)):
+        reactions_by_id.setdefault(r.message_id, []).append({"user_id":r.user_id,"emoji":r.emoji})
+    polls = dict(db.query(social.Poll.message_id, social.Poll.id).filter(social.Poll.message_id.in_(ids)).all())
+    recipients = {m.recipient_id for m in rows if m.recipient_id is not None}
+    reads, delivered = {}, set()
+    if recipients:
+        reads = {(r.user_id,r.conversation):r.last_id for r in db.query(ReadCursor).filter(
+            ReadCursor.user_id.in_(recipients), ReadCursor.conversation.in_(authors))}
+        delivered = {(r.message_id,r.user_id) for r in db.query(DeliveryReceipt).filter(
+            DeliveryReceipt.message_id.in_(ids))}
+    pending = [m.id for m in rows if deliver_to is not None and m.recipient_id == deliver_to
+               and (m.id,deliver_to) not in delivered]
+    delivered.update((mid,deliver_to) for mid in pending)
+    result = []
+    for m in rows:
+        extra = extras.get(m.id)
+        deleted = bool(extra and extra.deleted)
+        a = None if deleted else files.get(m.id)
+        reply = None
+        if extra and extra.reply_id and not deleted:
+            parent = messages.get(extra.reply_id)
+            if parent and same_conversation(parent,m.sender_id,m.recipient_id):
+                pe, pa = extras.get(parent.id), files.get(parent.id)
+                reply = {"id":parent.id,"name":names.get(parent.sender_id,"Pengguna"),
+                         "body":"Pesan dihapus" if pe and pe.deleted else (parent.body or (pa.filename if pa else "Pesan"))[:180]}
+        receipts = "sent"
+        if m.recipient_id is not None:
+            if reads.get((m.recipient_id,m.sender_id),0) >= m.id: receipts = "read"
+            elif (m.id,m.recipient_id) in delivered: receipts = "delivered"
+        reactions = [] if deleted else reactions_by_id.get(m.id, [])
+        result.append({"poll_id":None if deleted else polls.get(m.id),"type":"chat", "id":m.id,"sender_id":m.sender_id,"sender_name":names.get(m.sender_id,"Pengguna"), "recipient_id":m.recipient_id,"body":"" if deleted else m.body,"room":m.room,"created_at":m.created_at.replace(tzinfo=timezone.utc).isoformat(), "attachment": {"id":a.id,"filename":a.filename,"media_type":a.media_type,"size":a.size} if a else None,"reply":reply,"forwarded":bool(extra and extra.forwarded and not deleted),"edited":bool(extra and extra.edited and not deleted),"deleted":deleted,"receipt":receipts,"reactions":reactions})
+    # Commit only new receipts after serialization to avoid reloading expired ORM rows.
+    if pending:
+        mark_delivered(db, deliver_to, pending)
+    return result
+
 
 def check_recipient(db, user, recipient_id):
     if recipient_id is None: return
@@ -440,10 +498,7 @@ def get_messages(recipient_id: Optional[int] = None, room: str = "umum", db: Ses
     else:
         q = q.filter(or_(and_(Message.sender_id == user.id, Message.recipient_id == recipient_id), and_(Message.sender_id == recipient_id, Message.recipient_id == user.id)))
     rows = q.order_by(Message.id.desc()).limit(100).all()
-    if recipient_id is not None:
-        incoming=[m.id for m in rows if m.sender_id==recipient_id and m.recipient_id==user.id]
-        if incoming: mark_delivered(db,user.id,incoming)
-    return [serialize_message(db, m) for m in reversed(rows)]
+    return serialize_messages(db, rows[::-1], user.id if recipient_id is not None else None)
 
 @app.get("/api/messages/unread")
 def unread(db: Session = Depends(db_session), user: User = Depends(current_user)):
@@ -459,6 +514,12 @@ def unread(db: Session = Depends(db_session), user: User = Depends(current_user)
 
 @app.post("/api/messages/read")
 async def mark_read(data: ReadIn, db: Session = Depends(db_session), user: User = Depends(current_user)):
+    uid = await run_in_threadpool(update_cursor, data, db, user)
+    await broadcast({"type":"read_sync", "sender_id":uid, "recipient_id":uid})
+    return {"ok": True}
+
+def update_cursor(data, db, user):
+    uid = user.id
     key = data.recipient_id or 0
     q = db.query(func.max(Message.id)).filter(Message.id <= data.through_id, Message.sender_id != user.id)
     if data.recipient_id is None:
@@ -477,25 +538,52 @@ async def mark_read(data: ReadIn, db: Session = Depends(db_session), user: User 
             if cursor: cursor.last_id = max(cursor.last_id, last)
             else: db.add(ReadCursor(user_id=user.id, conversation=key, last_id=last))
         db.commit()
-    await broadcast({"type":"read_sync", "sender_id":user.id, "recipient_id":user.id})
-    return {"ok": True}
+    db.close()
+    return uid
 
 connections = {}  # WebSocket -> (authenticated user ID, token expiration, session ID).
 
+def active_sessions(db, ids):
+    if not ids:
+        return {}
+    return {sid: (uid, expiry) for sid, uid, expiry in (
+        db.query(LoginSession.id, LoginSession.user_id, LoginSession.expires)
+        .join(User, User.id == LoginSession.user_id)
+        .filter(LoginSession.id.in_(ids), User.active.is_(True),
+                LoginSession.revoked.is_(False), LoginSession.expires > time.time()).all())}
+
+def socket_sessions(ids):
+    with SessionLocal() as db:
+        return active_sessions(db, ids)
+
 async def broadcast(event):
     targets = None if event["recipient_id"] is None else {event["sender_id"], event["recipient_id"]}
-    for ws, (uid, expires, sid) in list(connections.items()):
-        if targets is not None and uid not in targets: continue
-        with SessionLocal() as db:
-            user = db.get(User, uid)
-            active = bool(user and user.active and expires > time.time() and valid_session(db,uid,sid))
-        if not active:
+    peers = [(ws, login) for ws, login in list(connections.items())
+             if targets is None or login[0] in targets]
+    if not peers:
+        return
+    try:
+        sessions = await asyncio.to_thread(socket_sessions, {login[2] for _, login in peers})
+    except (PoolTimeout, OperationalError):
+        # Already committed. Let clients resync, never send without validation.
+        import logging
+        logging.warning("Live delivery deferred: database unavailable")
+        return
+
+    async def deliver(ws, login):
+        if connections.get(ws) != login:
+            return
+        uid, expires, sid = login
+        owner, until = sessions.get(sid, (None, 0))
+        if owner != uid or min(expires, until) <= time.time():
             connections.pop(ws, None)
-            try: await ws.close(code=4401)
+            try: await asyncio.wait_for(ws.close(code=4401), timeout=2)
             except Exception: pass
-            continue
+            return
         try: await asyncio.wait_for(ws.send_json(event), timeout=2)
         except Exception: connections.pop(ws, None)
+
+    await asyncio.gather(*(deliver(ws, login) for ws, login in peers))
 
 def save_message(db, user, body, recipient_id, attachment=None, reply_id=None, forwarded=False):
     check_recipient(db, user, recipient_id)
@@ -510,12 +598,14 @@ def save_message(db, user, body, recipient_id, attachment=None, reply_id=None, f
     if attachment:
         db.add(Attachment(message_id=msg.id, **attachment))
     db.commit(); db.refresh(msg)
-    return serialize_message(db, msg)
+    event = serialize_message(db, msg)
+    db.close()
+    return event
 
 @app.post("/api/messages")
 async def post_message(data: MessageIn, background: BackgroundTasks, db: Session = Depends(db_session), user: User = Depends(current_user)):
     enforce_limit(actions, (user.id,"message"), 90, 60)
-    event = save_message(db, user, data.body, data.recipient_id, reply_id=data.reply_id)
+    event = await run_in_threadpool(save_message, db, user, data.body, data.recipient_id, reply_id=data.reply_id)
     await broadcast(event)
     background.add_task(push_message, event["id"])
     return event
@@ -540,7 +630,7 @@ async def upload_attachment(background: BackgroundTasks, file: UploadFile = File
     key = uuid.uuid4().hex + ext
     await run_in_threadpool(storage.put,UPLOAD_DIR,key,content)
     try:
-        event = save_message(db, user, body, recipient_id, {"storage_key":key,"filename":name,"media_type":media,"size":len(content)}, reply_id=reply_id)
+        event = await run_in_threadpool(save_message, db, user, body, recipient_id, {"storage_key":key,"filename":name,"media_type":media,"size":len(content)}, reply_id=reply_id)
     except Exception:
         db.rollback(); await run_in_threadpool(storage.delete,UPLOAD_DIR,key); raise
     await broadcast(event)
@@ -554,6 +644,29 @@ def download_attachment(attachment_id: int, request: Request, db: Session = Depe
     if not m or not can_view(m,user.id) or is_deleted(db,m.id):
         raise HTTPException(404, "Lampiran tidak ditemukan")
     return storage.response(UPLOAD_DIR,a.storage_key,request, filename=a.filename, media_type=a.media_type, content_disposition_type="inline" if a.media_type.startswith(("audio/", "image/")) else "attachment", headers={"X-Content-Type-Options":"nosniff","Cache-Control":"private, no-store","Content-Security-Policy":"default-src 'none'; sandbox"})
+
+def socket_packet(uid, payload, data):
+    with SessionLocal() as db:
+        user = db.get(User, uid)
+        if not user or not user.active or payload["exp"] <= time.time() or not valid_session(db,uid,payload.get("sid")):
+            raise HTTPException(401, "Akun tidak aktif")
+        name = user.name
+        if data.get("type") == "typing":
+            target = data.get("recipient_id")
+            if target is not None and type(target) is not int:
+                return None
+            try: check_recipient(db, user, target)
+            except HTTPException: return None
+        if data.get("type") == "delivered" and type(data.get("id")) is int:
+            m = db.get(Message, data["id"])
+            if m and m.recipient_id == uid:
+                mark_delivered(db, uid, [m.id])
+        touch_presence(db, uid)
+        return name
+
+def socket_leave(uid):
+    with SessionLocal() as db:
+        touch_presence(db, uid)
 
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket):
@@ -573,10 +686,7 @@ async def websocket_endpoint(ws: WebSocket):
                 await ws.close(code=4403);return
             payload = decode_token(first.get("token", ""))
         uid = int(payload["sub"])
-        with SessionLocal() as db:
-            user = db.get(User, uid)
-            if not user or not user.active or not valid_session(db,uid,payload.get("sid")): raise HTTPException(401, "Akun tidak aktif")
-            touch_presence(db,uid)
+        await asyncio.to_thread(socket_packet, uid, payload, {})
         if sum(v[0]==uid for v in connections.values()) >= 12:
             await ws.close(code=4429); return
         connections[ws] = (uid, payload["exp"], payload.get("sid"))
@@ -588,40 +698,28 @@ async def websocket_endpoint(ws: WebSocket):
             if len(raw)>8192: await ws.close(code=1009); return
             if actions.take((uid,"ws"), 300, 60): await ws.close(code=4429); return
             data = json.loads(raw)
-            with SessionLocal() as db:
-                user = db.get(User, uid)
-                if not user or not user.active or payload["exp"] < time.time() or not valid_session(db,uid,payload.get("sid")):
-                    await ws.close(code=4401); return
-                touch_presence(db,uid)
+            name = await asyncio.to_thread(socket_packet, uid, payload, data)
             if data.get("type") == "ping": await ws.send_json({"type":"pong"})
-            elif data.get("type") == "delivered":
-                mid=data.get("id")
-                if type(mid) is not int: continue
-                with SessionLocal() as db:
-                    m=db.get(Message,mid)
-                    if m and m.recipient_id==uid: mark_delivered(db,uid,[m.id])
             elif data.get("type") == "typing":
                 target = data.get("recipient_id")
                 active = data.get("active")
-                if (target is not None and type(target) is not int) or type(active) is not bool: continue
-                with SessionLocal() as db:
-                    sender = db.get(User, uid)
-                    try: check_recipient(db, sender, target)
-                    except HTTPException: continue
-                    name = sender.name
+                if name is None or type(active) is not bool: continue
                 now = time.monotonic()
                 if active and now - last_typing.get(target, -100) < 0.5: continue
                 last_typing[target] = now
                 if active: typing_targets.add(target)
                 else: typing_targets.discard(target)
                 await broadcast({"type":"typing", "sender_id":uid, "sender_name":name, "recipient_id":target, "active":active})
+    except (PoolTimeout, OperationalError):
+        try: await ws.close(code=1013)
+        except Exception: pass
     except (WebSocketDisconnect, HTTPException, asyncio.TimeoutError, ValueError, TypeError, AttributeError):
         try: await ws.close(code=4401)
         except Exception: pass
     finally:
-        connections.pop(ws, None)
-        if "uid" in locals():
-            with SessionLocal() as db: touch_presence(db,uid)
+        if connections.pop(ws, None) is not None:
+            try: await asyncio.to_thread(socket_leave, uid)
+            except (PoolTimeout, OperationalError): pass
         for target in locals().get("typing_targets", set()):
             await broadcast({"type":"typing", "sender_id":uid, "recipient_id":target, "active":False})
 
@@ -798,7 +896,7 @@ def mark_delivered(db,uid,ids):
             if not db.get(DeliveryReceipt,(mid,uid)):db.add(DeliveryReceipt(message_id=mid,user_id=uid))
     db.commit()
 async def changed_message(db,m):
-    d=serialize_message(db,m);d['type']='message_update';await broadcast(d);return d
+    d=serialize_message(db,m);d['type']='message_update';db.close();await broadcast(d);return d
 
 class EditText(BaseModel):
     body: str
@@ -832,7 +930,7 @@ async def forward_message(mid:int,data:ForwardIn,background:BackgroundTasks,db:S
     if db.query(social.Poll.id).filter_by(message_id=mid).first():raise HTTPException(400,'Polling tidak dapat diteruskan ke luar percakapan')
     a=db.query(Attachment).filter_by(message_id=mid).first()
     attachment={k:getattr(a,k) for k in ('storage_key','filename','media_type','size')} if a else None
-    event=save_message(db,user,m.body,data.recipient_id,attachment,forwarded=True);await broadcast(event);background.add_task(push_message,event["id"]);return event
+    event=await run_in_threadpool(save_message,db,user,m.body,data.recipient_id,attachment,forwarded=True);await broadcast(event);background.add_task(push_message,event["id"]);return event
 
 @app.put('/api/messages/{mid}/reaction')
 async def react_message(mid:int,data:ReactionIn,db:Session=Depends(db_session),user:User=Depends(current_user)):

@@ -52,14 +52,26 @@ def clear_shift(shift):
         _active.pop((shift.id, shift.user_id), None)
 
 
-def current_status(shift, now, db):
+def radar_sessions(rows, db):
+    from .main import active_sessions
+    with _lock:
+        ids = {record.session for shift, _ in rows
+               if (record := _active.get((shift.id, shift.user_id)))}
+    return active_sessions(db, ids)
+
+
+def current_status(shift, now, db, sessions=None):
     if shift_status(shift, now) != "Dalam shift":
         return {"radius_seconds": 0}
     with _lock:
         record = _active.get((shift.id, shift.user_id))
     if not record or (not wara.LIVE and not record.sequence):
         return {"radius_seconds": 0}
-    if not valid_session(db, shift.user_id, record.session):
+    if sessions is not None:
+        owner, expiry = sessions.get(record.session, (None, 0))
+        if owner != shift.user_id or expiry <= time():
+            return {"radius_seconds": 0}
+    elif not valid_session(db, shift.user_id, record.session):
         return {"radius_seconds": 0}
     seconds = max(0, int(record.deadline - monotonic()))
     result = {"radius_seconds": seconds}

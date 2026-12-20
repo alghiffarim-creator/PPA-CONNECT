@@ -8,21 +8,40 @@ const site = 'mess-wara';
 const endpoint = '/api/admin/field/' + site;
 
 // App refreshes its session helper on render. Only restart a read when its scope changes.
-function useRadarRead(path, auth, scope, refresh = 0) {
+function useRadarRead(path, auth, scope, refresh = 0, interval = 0) {
   const reader = useRef(auth);
   reader.current = auth;
   const [result, setResult] = useState(null);
   useEffect(() => {
     if (!scope) return;
     const controller = new AbortController();
-    const sent = performance.now();
-    reader.current(path, {signal: controller.signal}).then(data => {
-      if (!controller.signal.aborted) setResult({scope, data, sent});
-    }).catch(error => {
-      if (!controller.signal.aborted) setResult({scope, error: error.message});
-    });
-    return () => controller.abort();
-  }, [scope, path, refresh]);
+    let timer, pending = false, failures = 0;
+    async function read() {
+      clearTimeout(timer);
+      if (pending || controller.signal.aborted || (interval && document.hidden)) return;
+      pending = true;
+      const sent = performance.now();
+      try {
+        const data = await reader.current(path, {signal: controller.signal});
+        failures = 0;
+        if (!controller.signal.aborted) setResult({scope, data, sent});
+      } catch (error) {
+        failures = Math.min(3, failures + 1);
+        if (!controller.signal.aborted) setResult({scope, error: error.message});
+      } finally {
+        pending = false;
+        if (interval && !controller.signal.aborted && !document.hidden)
+          timer = setTimeout(read, interval * 2 ** failures);
+      }
+    }
+    read();
+    if (interval) document.addEventListener('visibilitychange', read);
+    return () => {
+      controller.abort();
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', read);
+    };
+  }, [scope, path, refresh, interval]);
   return scope && result?.scope === scope ? result : null;
 }
 
@@ -262,12 +281,7 @@ export function RadarPage({auth, users, access}) {
   const [error, setError] = useState('');
   const reload = () => setRefresh(n => n + 1);
   const path = endpoint + '/overview' + (day ? '?day=' + day : '');
-  const result = useRadarRead(path, auth, path, refresh);
-  useEffect(() => {
-    const timer = setInterval(() => {if (!document.hidden) reload();}, 5000);
-    window.addEventListener('focus', reload);
-    return () => {clearInterval(timer); window.removeEventListener('focus', reload);};
-  }, []);
+  const result = useRadarRead(path, auth, path, refresh, 5000);
   async function save(values, cancelId) {
     if (busy) return;
     setBusy(true);
