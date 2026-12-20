@@ -83,12 +83,12 @@ export function RadiusShare({auth, home}) {
 
   async function start() {
     const plan = info?.plan;
-    if (plan?.policy !== 'wara-v12-area') {
+    if (plan?.policy !== 'wara-k6-musala') {
       setMessage('Peta berubah. Muat ulang halaman sebelum berbagi.');
       return;
     }
     if (plan?.scope !== 'compound-v2' || !window.confirm(
-      'Bagikan perkiraan posisi GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Detail area privat tidak dibagikan. Berbagi dilanjutkan otomatis setelah dua bacaan aman. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
+      'Bagikan perkiraan posisi GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Hanya musala yang dikecualikan. Lokasi di hunian, klinik dan tempat istirahat dapat terlihat saat berbagi. Penghitung diam dapat aktif di sana. Berbagi dilanjutkan otomatis setelah dua bacaan aman. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
     )) return;
     if (session.current || document.hidden || !info?.seconds) return;
     if (!navigator.geolocation || !window.isSecureContext) {
@@ -135,7 +135,7 @@ export function RadiusShare({auth, home}) {
         setPrompt(null);
         const reason = reading.status === 'weak' ? 'Menunggu GPS lebih akurat'
           : reading.status === 'edge' ? 'Terlalu dekat batas pagar'
-          : 'Area privat atau terlalu dekat batasnya';
+          : 'Jangkauan GPS menyentuh musala';
         setMessage(reason+' · GPS '+quality+' · margin lokal '+plan.localMargin+' m, global '+plan.margin+'–'+plan.maxMargin+' m. Pin disembunyikan. Mencoba lagi otomatis.');
       }
       // An unsafe reading supersedes even an in-flight update. The server enforces sequence order.
@@ -187,7 +187,7 @@ export function RadiusShare({auth, home}) {
     try {
       const sent = performance.now();
       watchdog();
-      const result = await run.send('start', {stationary,precise:true,version:plan.version,scope:plan.scope});
+      const result = await run.send('start', {stationary,accepted_policy:plan.policy,precise:true,version:plan.version,scope:plan.scope});
       if (session.current !== run) return;
       run.key = result.key;
       limit(result.seconds, sent);
@@ -211,7 +211,7 @@ export function RadiusShare({auth, home}) {
 
   if (sharing || notice) return <section className="location-strip" aria-label="Berbagi lokasi Wara">
     <MapPin size={17} aria-hidden="true"/>
-    <span role="status">{sharing ? 'GPS Wara · ' : ''}{message}</span>
+    <span role="status">{sharing ? 'GPS Wara K6 · ' : ''}{message}</span>
     {sharing && prompt && <div className="wara-question" role="alert"><strong>Admin · {prompt.reason}</strong>
       {['Sedang bekerja','Bekerja di tempat','Istirahat','Perlu bantuan'].map(a=>
         <button key={a} className="secondary" onClick={()=>reply(a)}>{a==='Istirahat'?'Istirahat dan berhenti berbagi':a}</button>)}</div>}
@@ -221,7 +221,7 @@ export function RadiusShare({auth, home}) {
   if (!home || !info?.shift) return null;
   return <section className="radius-share location-start">
     <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
-      <p>Radar V12 · Cakupan seluruh kompleks di dalam pagar Mess Wara. Saat GPS melemah, foto tetap tampil sebagai perkiraan jika seluruh jangkauan GPS dan margin aman dari pagar dan zona privat. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
+      <p>Radar K6 · Cakupan seluruh kompleks di dalam pagar Mess Wara. Hanya musala yang dikecualikan. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin hilang bila jangkauan GPS menyentuh pagar atau musala. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
       <p>Setelah 20 menit tanpa perpindahan terukur, admin dapat meminta konfirmasi selama tab aktif.</p>
       <label><input type="checkbox" checked={stationary} onChange={e=>setStationary(e.target.checked)}/> Tugas stasioner · tanpa hitungan diam</label>
       <label><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)}/> Izinkan nada konfirmasi di tab ini</label>

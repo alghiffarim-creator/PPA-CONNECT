@@ -68,6 +68,7 @@ def live_plan(response: Response, user=Depends(admin_only)):
     response.headers["Cache-Control"] = "private, no-store"
     image = base64.b64encode((wara.ROOT / "wara-base.svg").read_bytes()).decode()
     return {"map": "data:image/svg+xml;base64," + image,
+            "calibration": wara.PLAN["calibration"] if wara.PLAN else None,
             "localMargin": wara.PLAN["localMargin"] if wara.PLAN else None,
             "margin": wara.PLAN["margin"] if wara.PLAN else None,
             "maxMargin": wara.PLAN["maxMargin"] if wara.PLAN else None,

@@ -118,6 +118,7 @@ class Start(BaseModel):
 
 
 class Begin(Start):
+    accepted_policy: str = ""
     precise: bool = False
     stationary: bool = False
     version: str = ""
@@ -160,7 +161,8 @@ async def start(data: Begin, shift=Depends(my_shift), creds=Depends(session_cred
     delay = min(seconds, TTL)
     session = decode_token(creds.credentials)["sid"]
     if wara.LIVE:
-        if not data.precise or not wara.PLAN or data.version != wara.PLAN["version"] or data.scope != wara.PLAN["scope"]:
+        if (not data.precise or not wara.PLAN or data.version != wara.PLAN["version"]
+                or data.scope != wara.PLAN["scope"] or data.accepted_policy != wara.PLAN["policy"]):
             raise HTTPException(403, "Peta Wara berubah atau belum tersedia.")
     elif data.precise and not site_projection.calibration:
         raise HTTPException(403, "Zona kerja belum terverifikasi.")

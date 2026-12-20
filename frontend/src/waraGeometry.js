@@ -99,8 +99,11 @@ export function locateWara({latitude,longitude,accuracy},plan) {
   const [lat,lon] = projection.referenceLatLon;
   const [m,n] = projection.metresPerDegreeLatLon;
   const north = (latitude-lat)*m, east = (longitude-lon)*n;
-  if (plan.policy !== 'wara-v12-area' || plan.fits?.length !== 4 || plan.localMargin !== 3 || !plan.anchors?.length || !plan.triangles?.length
-      || !plan.controls?.length || !(plan.minScale>0) || !validFence(plan.fence)) return {status:'weak'};
+  if (plan.policy !== 'wara-k6-musala' || plan.calibration !== 'K6'
+      || plan.privateAreas?.length !== 1 || plan.fits?.length !== 6
+      || plan.triangles?.length !== 6 || plan.controls?.length !== 6
+      || plan.localMargin !== 3 || !plan.anchors?.length
+      || !(plan.minScale>0) || !validFence(plan.fence)) return {status:'weak'};
   const {xy,model}=projectFix(north,east,plan);
   const margin = model === "local" ? plan.localMargin : Math.max(plan.margin,...plan.anchors.map(([x,y,error])=>{
     const [n,e] = local([x,y],projection);

@@ -159,15 +159,15 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
       <button disabled={zoom === 3} onClick={() => setZoom(zoom + .5)} aria-label="Perbesar">+</button>
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
     </div></header>
-    <details className="radius-roster"><summary>{active.length} berbagi · {visible.length} pin terlihat · Info GPS</summary>
+    <details className="radius-roster"><summary>{active.length} berbagi · {visible.length} pin terlihat · Musala privat · Info GPS</summary>
 
-      <p>{enabled ? 'Kuning untuk perkiraan di atas ±5 m dan oranye di atas ±15 m. Garis menunjukkan jangkauan GPS beserta margin denah. Pin disembunyikan bila jangkauan menyentuh pagar atau zona privat.' : 'Konfigurasi zona belum tersedia.'}</p>
+      <p>{enabled ? 'Kuning untuk perkiraan di atas ±5 m dan oranye di atas ±15 m. Garis menunjukkan jangkauan GPS beserta margin denah. Pin disembunyikan bila jangkauan menyentuh pagar atau musala.' : 'Konfigurasi zona belum tersedia.'}</p>
       <div className="wara-legend" aria-label="Status berbagi">
         <span>GPS baik</span><span>Perkiraan</span><span className="wide-key">Perkiraan luas</span>
         
       </div>
       {enabled && plan.checkErrorsM && <details><summary>Margin lokal {plan.localMargin} m · Global {plan.margin}–{plan.maxMargin} m</summary>
-        <p>Kalibrasi lokal K1–K5. Selisih uji lokal U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Di luar segitiga, posisi memakai perkiraan global. Margin adalah parameter filter, bukan jaminan akurasi GPS. Selisih di lokasi lain bisa lebih besar.</p>
+        <p>Kalibrasi K1–K6. Posisi K6 sepanjang jalan antara Staf 3 dan Mess F masih perkiraan. Selisih uji lokal U1 {plan.checkErrorsM.U1} m dan U2 {plan.checkErrorsM.U2} m. Di luar segitiga, posisi memakai perkiraan global. Margin adalah parameter filter, bukan jaminan akurasi GPS. Selisih di lokasi lain bisa lebih besar.</p>
       </details>}
       {visible.map(p => <button key={p.id} onClick={()=>{select(p.id); viewport.current.querySelector('[data-shift="'+p.id+'"]')?.scrollIntoView({block:"nearest",inline:"nearest"});}} aria-pressed={p.id===selected}>{p.name}</button>)}
     </details>
@@ -295,7 +295,7 @@ export function RadarPage({auth, users, access}) {
   const pins=sharing.filter(p=>data.position_enabled && p.position && p.position.age+elapsed<45);
   const checks=pins.filter(p=>p.confirmation && !p.response);
   return <div ref={board} className={'radar-board wara12'+(wide?' expanded':'')+(team?'':' no-team')}>
-    <header><b>Live Radar V12 · Mess Wara</b>
+    <header><b>Live Radar {plan.data.calibration} · Mess Wara</b>
       <time>{wita.format(clock)} WITA</time>
       <button aria-pressed={team} onClick={()=>showTeam(!team)}>Tim</button>
       <button aria-pressed={scan} onClick={()=>setScan(!scan)}>Sapuan</button>

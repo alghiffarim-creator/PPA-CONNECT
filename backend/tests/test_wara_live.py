@@ -34,7 +34,8 @@ class Compound(unittest.TestCase):
                 return c.get(path+"overview",headers=admin).json()["people"][0]
             self.assertEqual(send("start",precise=True,version="old").status_code,403)
             self.assertEqual(send("start",precise=True,version=plan["version"]).status_code,403)
-            key=send("start",precise=True,version=plan["version"],scope="compound-v2").json()["key"]
+            self.assertEqual(send("start",precise=True,version=plan["version"],scope="compound-v2").status_code,403)
+            key=send("start",precise=True,version=plan["version"],scope="compound-v2",accepted_policy=plan["policy"]).json()["key"]
             self.assertEqual(status()["share_state"],"waiting")
             t=radius.monotonic()
             ts=int(time.time()*1000)
@@ -67,17 +68,25 @@ class Compound(unittest.TestCase):
             self.assertEqual(sample(7,(406,694),44).status_code,403)
             self.assertNotIn("share_state",status())
             self.assertNotIn("position",status())
-            for pt in ((444,402),(270,705),(406,538)):
+            self.assertEqual(len(plan["privateAreas"]),1)
+            for pt in ((223,528),(444,402),(406,538),(328,247),(528,465)):
+                self.assertIsNotNone(wara.approved_point(*wara.local(pt)[::-1],5))
+            for pt in ((328,185),(270,705),(328,218)):
                 self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],1))
             self.assertIsNone(wara.approved_point(*wara.local(xy)[::-1],31))
-            self.assertEqual(plan["policy"],"wara-v12-area")
+            self.assertEqual(plan["policy"],"wara-k6-musala")
+            self.assertEqual(live["calibration"], "K6")
+            self.assertEqual(len(plan["controls"]), 6)
+            self.assertEqual(len(plan["fits"]), 6)
+            self.assertEqual(plan["minScale"], 0.225)
+            self.assertEqual(send("start", precise=True,version=plan["version"],scope="compound-v2",accepted_policy="wara-v12-area").status_code,403)
             for x,y,n,e in plan["controls"]:
                 px,py,model=wara.project_fix(n,e)
                 self.assertEqual(model,"local")
                 self.assertAlmostEqual(px,x)
                 self.assertAlmostEqual(py,y)
-            self.assertIsNone(wara.approved_point(*wara.local((660,345))[::-1],28))  # pool
-            self.assertIsNone(wara.approved_point(*wara.local((600,175))[::-1],5))
+            self.assertIsNotNone(wara.approved_point(*wara.local((660,345))[::-1],28))
+            self.assertIsNotNone(wara.approved_point(*wara.local((600,175))[::-1],5))
             for xy,model in [((622,200),"global"),((225,105),"global"),((420,645),"local")]:
                 fix=wara.approved_point(*wara.local(xy)[::-1],5)
                 self.assertEqual(fix["model"],model)
@@ -86,12 +95,13 @@ class Compound(unittest.TestCase):
             self.assertEqual(wara.margin_at(*wara.local((345,425))),16)
             self.assertEqual(wara.margin_at(*wara.local((393.12,681.44))),11)
             self.assertIsNone(wara.approved_point(*wara.local((660,345))[::-1],40))
-            for pt in [(501,366),(660,691)]:
+            for pt in [(328,185),(660,691)]:
                 self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],12))
             for pt,acc in [((660,370),20),((420,645),10),((660,691),5)]:
                 self.assertIsNotNone(wara.approved_point(*wara.local(pt)[::-1],acc))
             self.assertEqual(c.get(path+"simulation-v12",headers=admin).status_code,404)
-            key=send("start",precise=True,version=plan["version"],scope="compound-v2").json()["key"]
+            self.assertEqual(send("start",precise=True,version=plan["version"],scope="compound-v2").status_code,403)
+            key=send("start",precise=True,version=plan["version"],scope="compound-v2",accepted_policy=plan["policy"]).json()["key"]
             sample(1,xy,0).raise_for_status()
             for seq in range(2,42):
                 sample(seq,xy,30*(seq-1)).raise_for_status()

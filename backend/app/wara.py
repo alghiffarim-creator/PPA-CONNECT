@@ -43,11 +43,22 @@ def configure():
         [730.2, 732.68, -154.9969818, -49.5154186],
         [406.5, 373.5, 20.9403081, 1.6101897],
     ]
-    data["triangles"] = [[0,1,4], [1,3,4], [3,2,4], [2,0,4]]
+    # K6 lies on the centreline. Its along-road placement is estimated.
+    data["controls"].append([523.5, 232.6, 9.41830095, 77.95376002])
+    data["triangles"] = [[0,1,5],[1,3,5],[3,4,5],[4,0,5],[3,2,4],[2,0,4]]
+    data["calibration"] = "K6"
     data["fits"] = [triangle_fit(data["controls"], t) for t in data["triangles"]]
-    # Lower bound on metres per PDF point across the four affine triangles.
-    data["minScale"] = 0.326
-    data["privateAreas"].append([[646,230],[711,222],[718,296],[652,303]])
+    # Smallest singular value, rounded down for disks spanning multiple fits.
+    def floor_scale(fit):
+        (a,b),(c,d),_ = fit["matrixXY1_to_NE_m"]
+        trace = a*a+b*b+c*c+d*d
+        det = a*d-b*c
+        if det <= 0:
+            raise ValueError("Invalid calibration triangle")
+        return math.floor(1000*math.sqrt((trace-math.sqrt(max(0,trace**2-4*det**2)))/2))/1000
+    data["minScale"] = min(map(floor_scale,data["fits"]))
+    # Wara SVG: prayer building only. The separate forecourt starts at y=221.
+    data["privateAreas"] = [[[296,146],[360,146],[360,215],[296,215]]]
     data["localChecksM"] = {"U1": 2.87, "U2": 2.70}
     # Retain global residuals as a safety allowance, not a site-wide 3m claim.
     data["checkErrorsM"] = {"U1": 15.81, "U2": 2.87}
@@ -57,7 +68,7 @@ def configure():
     # Conservative local uplift near controls with residuals above the base margin.
     data["anchors"] = [[178,150,12.09], [574,159,11.22], [149.16,660.92,8.48],
                        [730.2,732.68,7.61], [345,425,15.81], [393.12,681.44,2.87]]
-    data["policy"] = "wara-v12-area"
+    data["policy"] = "wara-k6-musala"
     data["version"] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
     return data
 
