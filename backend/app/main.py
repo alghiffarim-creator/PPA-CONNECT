@@ -1,5 +1,7 @@
 import os, hmac, hashlib, base64, json, time, secrets, uuid, asyncio
 from pathlib import Path
+from contextlib import asynccontextmanager
+from sqlalchemy import event as sql_event
 from typing import Optional
 from fastapi import FastAPI, HTTPException, Depends, WebSocket, WebSocketDisconnect, UploadFile, File, Form, Request, BackgroundTasks, Response
 from fastapi.responses import FileResponse
@@ -610,10 +612,62 @@ async def post_message(data: MessageIn, background: BackgroundTasks, db: Session
     background.add_task(push_message, event["id"])
     return event
 
+# One shared lane per server process. Wait outside both the DB pool and worker pool.
+UPLOAD_WAIT = 60
+
+@app.on_event("startup")
+async def init_upload_lane():
+    app.state.upload_slots = asyncio.BoundedSemaphore(3)
+    app.state.upload_pending = 0
+
+async def upload_lane(creds=Depends(session_credentials)):
+    if not creds:
+        raise HTTPException(401, "Silakan login")
+    decode_token(creds.credentials)
+    state = app.state
+    if state.upload_pending >= 45:
+        raise HTTPException(503, "Antrean unggahan penuh. Coba lagi nanti.", headers={"Retry-After":"5"})
+    state.upload_pending += 1
+    slots = state.upload_slots
+    try:
+        try:
+            await asyncio.wait_for(slots.acquire(), UPLOAD_WAIT)
+        except asyncio.TimeoutError:
+            raise HTTPException(503, "Antrean unggahan sibuk. Coba lagi nanti.", headers={"Retry-After":"5"}) from None
+        try:
+            yield creds
+        finally:
+            slots.release()
+    finally:
+        state.upload_pending -= 1
+
+
+async def upload_db(creds, operation, stored=None):
+    # Recheck the session in a fresh transaction after any slow storage I/O.
+    committed = False
+    def on_commit(session):
+        nonlocal committed
+        committed = True
+    def run(db):
+        if stored:
+            sql_event.listen(db, "after_commit", on_commit, once=True)
+        return operation(db, current_user(creds, db))
+    try:
+        async with asynccontextmanager(db_session)() as db:
+            return await run_in_threadpool(run, db)
+    except BaseException:
+        if stored and not committed:
+            for root, key in stored:
+                await run_in_threadpool(storage.delete, root, key)
+        raise
+
+
 @app.post("/api/messages/attachment")
-async def upload_attachment(background: BackgroundTasks, file: UploadFile = File(...), body: str = Form(""), recipient_id: Optional[int] = Form(None), reply_id: Optional[int] = Form(None), db: Session = Depends(db_session), user: User = Depends(current_user)):
-    enforce_limit(actions, (user.id,"upload"), 20, 60)
-    check_recipient(db, user, recipient_id)
+async def upload_attachment(background: BackgroundTasks, file: UploadFile = File(...), body: str = Form(""), recipient_id: Optional[int] = Form(None), reply_id: Optional[int] = Form(None), creds=Depends(upload_lane, scope="function")):
+    def authorize(db, user):
+        enforce_limit(actions, (user.id,"upload"), 20, 60)
+        check_recipient(db, user, recipient_id)
+    await upload_db(creds, authorize)
     if len(body) > 4000: raise HTTPException(400, "Pesan terlalu panjang")
     name = Path((file.filename or "file").replace("\\", "/")).name[:250]
     ext = Path(name).suffix.lower()
@@ -629,10 +683,10 @@ async def upload_attachment(background: BackgroundTasks, file: UploadFile = File
     await run_in_threadpool(ent.scan_upload,content,ext)
     key = uuid.uuid4().hex + ext
     await run_in_threadpool(storage.put,UPLOAD_DIR,key,content)
-    try:
-        event = await run_in_threadpool(save_message, db, user, body, recipient_id, {"storage_key":key,"filename":name,"media_type":media,"size":len(content)}, reply_id=reply_id)
-    except Exception:
-        db.rollback(); await run_in_threadpool(storage.delete,UPLOAD_DIR,key); raise
+    attachment = {"storage_key":key,"filename":name,"media_type":media,"size":len(content)}
+    def persist(db, user):
+        return save_message(db, user, body, recipient_id, attachment, reply_id=reply_id)
+    event = await upload_db(creds, persist, [(UPLOAD_DIR,key)])
     await broadcast(event)
     background.add_task(push_message, event["id"])
     return event
@@ -831,20 +885,30 @@ def company_list(db:Session=Depends(db_session),user:User=Depends(current_user))
     if user.role!='admin': q=q.filter(or_(CompanyFile.owner_id==user.id,CompanyFile.scope=='all',CompanyFile.scope=='dept:'+str(user.department)))
     return [company_dict(db,f) for f in q.order_by(CompanyFile.id.desc()).limit(500).all()]
 @app.post('/api/company/files')
-async def company_upload(file:UploadFile=File(...), scope:str=Form('department'),db:Session=Depends(db_session),user:User=Depends(current_user)):
-    if user.role not in ('admin','department_admin'): raise HTTPException(403,'Upload khusus admin')
-    enforce_limit(actions, (user.id,'upload'), 20, 60)
-    if scope not in ('department','all') or (scope=='all' and user.role!='admin'): raise HTTPException(403,'Lingkup tidak diizinkan')
+async def company_upload(file:UploadFile=File(...), scope:str=Form('department'),creds=Depends(upload_lane, scope="function")):
+    def authorize(db, user):
+        if user.role not in ('admin','department_admin'):
+            raise HTTPException(403,'Upload khusus admin')
+        if scope not in ('department','all') or (scope=='all' and user.role!='admin'):
+            raise HTTPException(403,'Lingkup tidak diizinkan')
+        return user.id, 'all' if scope=='all' else 'dept:'+str(user.department)
+    uid, audience = await upload_db(creds, authorize)
+    enforce_limit(actions, (uid,'upload'), 20, 60)
     name=Path((file.filename or 'file').replace('\\','/')).name[:250]; ext=Path(name).suffix.lower()
     if ext not in FILE_TYPES: raise HTTPException(400,'Jenis file tidak didukung')
     content=await file.read(MAX_FILE+1)
     if not content or len(content)>MAX_FILE: raise HTTPException(400,'File kosong atau melebihi 10 MB')
     await run_in_threadpool(ent.scan_upload,content,ext)
     key=uuid.uuid4().hex+ext; await run_in_threadpool(storage.put,COMPANY_DIR,key,content)
-    f=CompanyFile(owner_id=user.id,filename=name,storage_key=key,size=len(content),scope='all' if scope=='all' else 'dept:'+str(user.department))
-    try: db.add(f); db.commit(); db.refresh(f)
-    except Exception: db.rollback(); await run_in_threadpool(storage.delete,COMPANY_DIR,key); raise
-    return company_dict(db,f)
+    def persist(db, user):
+        if authorize(db, user) != (uid, audience):
+            raise HTTPException(403,'Hak akses berubah.')
+        f=CompanyFile(owner_id=uid,filename=name,storage_key=key,size=len(content),scope=audience)
+        db.add(f)
+        db.commit()
+        return company_dict(db,f)
+    return await upload_db(creds, persist, [(COMPANY_DIR,key)])
+
 @app.get('/api/company/files/{fid}')
 def company_download(fid:int,request:Request,db:Session=Depends(db_session),user:User=Depends(current_user)):
     f=db.get(CompanyFile,fid)

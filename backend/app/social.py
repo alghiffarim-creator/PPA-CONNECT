@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Column, Integer, String, Text, Boolean, ForeignKey, and_, or_, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from .main import (app, Base, engine, db_session, current_user, User, Message, GroupPost,
+from .main import (app, upload_lane, upload_db, Base, engine, db_session, current_user, User, Message, GroupPost,
     GroupMember, WorkGroup, UPLOAD_DIR, MAX_FILE, safe_storage, actions, enforce_limit,
     check_recipient, group_access, is_deleted, serialize_message, group_post_dict,
     broadcast, push_message, push_group, audit)
@@ -181,20 +181,28 @@ def media_kind(content,filename):
     raise HTTPException(400,'Gunakan PNG/JPG/WebP/GIF/MP4/WebM yang valid')
 NEWS_DIR=UPLOAD_DIR/'news'
 @app.post('/api/workspace/news-with-photo')
-async def news_create_photo(title:str=Form(...),body:str=Form(...),scope:str=Form('department'),important:bool=Form(False),file:UploadFile=File(...),db:Session=Depends(db_session),user:User=Depends(current_user)):
-    if user.role not in ('admin','department_admin'):raise HTTPException(403,'Khusus admin')
-    enforce_limit(actions,(user.id,'news'),12,60)
-    title=clean(title,160);body=clean(body,6000);scope=scope_value(scope,user,True)
+async def news_create_photo(title:str=Form(...),body:str=Form(...),scope:str=Form('department'),important:bool=Form(False),file:UploadFile=File(...),creds=Depends(upload_lane, scope="function")):
+    def authorize(db, user):
+        if user.role not in ('admin','department_admin'):
+            raise HTTPException(403,'Khusus admin')
+        return user.id, scope_value(scope,user,True)
+    uid, audience = await upload_db(creds, authorize)
+    enforce_limit(actions,(uid,'news'),12,60)
+    title=clean(title,160);body=clean(body,6000)
     content=await file.read(MAX_FILE+1)
     if not content or len(content)>MAX_FILE:raise HTTPException(400,'Maksimum 10 MB')
     ext,kind=media_kind(content,file.filename)
     if not kind.startswith('image/'):raise HTTPException(400,'Lampiran pengumuman hanya foto')
     await run_in_threadpool(scan_upload,content,ext)
     key=uuid.uuid4().hex+ext;await run_in_threadpool(storage.put,NEWS_DIR,key,content)
-    n=News(author_id=user.id,title=title,body=body,scope=scope,important=important,storage_key=key,media_type=kind,created=now())
-    try:db.add(n);db.flush();audit(db,user.id,'news_create',n.id);db.commit()
-    except Exception:db.rollback();await run_in_threadpool(storage.delete,NEWS_DIR,key);raise
-    return news_dict(db,n,user)
+    def persist(db, user):
+        if authorize(db,user) != (uid, audience):
+            raise HTTPException(403,'Hak akses berubah.')
+        n=News(author_id=uid,title=title,body=body,scope=audience,important=important,storage_key=key,media_type=kind,created=now())
+        db.add(n);db.flush();audit(db,uid,'news_create',n.id);db.commit()
+        return news_dict(db,n,user)
+    return await upload_db(creds, persist, [(NEWS_DIR,key)])
+
 @app.get('/api/workspace/news/{nid}/media')
 def news_media(nid:int,request:Request,db:Session=Depends(db_session),user:User=Depends(current_user)):
     n=allowed_news(db,nid,user)
@@ -222,24 +230,32 @@ def moments(db:Session=Depends(db_session),user:User=Depends(current_user)):
     purge_moments(db)
     return [moment_dict(db,m) for m in db.query(Moment).filter(scoped(Moment,user),Moment.expires>now()).order_by(Moment.id.desc()).limit(100).all()]
 @app.post('/api/workspace/moments')
-async def moment_create(body:str=Form(''),scope:str=Form('department'),file:UploadFile|None=File(None),db:Session=Depends(db_session),user:User=Depends(current_user)):
-    enforce_limit(actions,(user.id,'moment'),10,3600)
-    scope=scope_value(scope,user);body=body.strip()
+async def moment_create(body:str=Form(''),scope:str=Form('department'),file:UploadFile|None=File(None),creds=Depends(upload_lane, scope="function")):
+    def authorize(db, user):
+        return user.id, scope_value(scope,user)
+    def prepare(db, user):
+        enforce_limit(actions,(user.id,'moment'),10,3600)
+        target = authorize(db, user)
+        purge_moments(db)
+        return target
+    uid, audience = await upload_db(creds, prepare)
+    body=body.strip()
     if len(body)>500 or (not body and not file):raise HTTPException(400,'Isi kosong atau terlalu panjang')
-    purge_moments(db);key=None;kind=None
+    key=None;kind=None
     if file:
         content=await file.read(MAX_FILE+1)
         if not content or len(content)>MAX_FILE:raise HTTPException(400,'Maksimum 10 MB')
         ext,kind=media_kind(content,file.filename)
         await run_in_threadpool(scan_upload,content,ext)
         key=uuid.uuid4().hex+ext;await run_in_threadpool(storage.put,MOMENT_DIR,key,content)
-    m=Moment(author_id=user.id,body=body,scope=scope,storage_key=key,media_type=kind,created=now(),expires=now()+86400)
-    try:db.add(m);db.commit()
-    except Exception:
-        db.rollback()
-        if key:await run_in_threadpool(storage.delete,MOMENT_DIR,key)
-        raise
-    return moment_dict(db,m)
+    def persist(db, user):
+        if authorize(db, user) != (uid, audience):
+            raise HTTPException(403,'Hak akses berubah.')
+        m=Moment(author_id=uid,body=body,scope=audience,storage_key=key,media_type=kind,created=now(),expires=now()+86400)
+        db.add(m);db.commit()
+        return moment_dict(db,m)
+    return await upload_db(creds, persist, [(MOMENT_DIR,key)] if key else None)
+
 @app.get('/api/workspace/moments/{mid}/media')
 def moment_media(mid:int,request:Request,db:Session=Depends(db_session),user:User=Depends(current_user)):
     m=allowed_moment(db,mid,user)

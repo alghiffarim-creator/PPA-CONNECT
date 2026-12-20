@@ -107,14 +107,15 @@ class GuardMiddleware:
                     return await JSONResponse({'detail': 'Permintaan terlalu besar'}, 413)(scope, receive, send)
                 chunks.extend(part)
                 if not msg.get('more_body'): break
-            body = bytes(chunks); del chunks
-            delivered = False
+            # Do not retain an extra copy while a parsed file waits in the upload queue.
+            body = bytes(chunks)
+            del chunks, part, msg
             original = receive
             async def receive_body():
-                nonlocal delivered
-                if not delivered:
-                    delivered = True
-                    return {'type': 'http.request', 'body': body, 'more_body': False}
+                nonlocal body
+                if body is not None:
+                    data, body = body, None
+                    return {'type': 'http.request', 'body': data, 'more_body': False}
                 return await original()
             receive = receive_body
 
