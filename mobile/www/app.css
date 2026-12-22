@@ -18,3 +18,18 @@ button:disabled{opacity:.5}
 #logout{color:#16485a;background:none}
 #error{color:#a62222}
 footer{color:#506877;font-size:13px;overflow-wrap:anywhere;text-align:center}
+[hidden]{display:none!important}
+.shift{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px;font-weight:600;margin-bottom:14px}
+#reload{width:auto;color:#006654;background:#fff;padding:10px 14px;margin:0}
+.available{color:#006654}
+#gpsSettings,#permissions{margin:0 0 12px;color:#753909;background:#fff3db;border:1px solid #e2c59c;font-size:14px}
+#activity{font-size:13px;font-weight:650;color:#476070;margin-bottom:6px}
+#activity::before{display:inline-block;content:'';height:9px;width:9px;border-radius:50%;background:currentColor;margin-right:7px}
+#activity.live{color:#00735b}
+#activity.waiting{color:#985200}
+.panel strong{font-size:18px}
+dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-top:1px solid #dce9eb;padding-top:12px}
+#consent p,summary{font-size:14px}
+summary{font-weight:650;color:#006654}
+#consent label{padding:10px;background:#fff;border-radius:12px;font-size:15px}
+button{min-height:46px}

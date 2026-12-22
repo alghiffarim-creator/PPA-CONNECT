@@ -44,10 +44,10 @@ class RadarService:Service(){
     private var resumeAt=0L
     private var finalEnd=0L
     @Volatile private var onBreak=false
-    private var retry=0L
-    private var backoff=2L
+    private val retry=RetryWindow()
     private var reconnect=false
     private var freshAfter=0L
+    private var gpsOff=false
     private var interval=0L
     private var lastSignal=0L
     private var previous:Location?=null
@@ -60,9 +60,15 @@ class RadarService:Service(){
         val stop=PendingIntent.getService(this,1,Intent(this,javaClass).setAction("stop"),flags)
         val open=PendingIntent.getActivity(this,2,Intent(this,MainActivity::class.java),flags)
         val body=if(onBreak) "GPS mati selama istirahat. Lanjut setelah 13.00 WITA." else "Lokasi Anda sedang dibagikan selama jam kerja."
-        val detail=Session.prompt?.let{"Konfirmasi admin · buka aplikasi untuk menjawab"} ?: body
+        val detail=when {
+            onBreak -> body
+            reconnect -> "Koneksi terputus. Menunggu jaringan dan GPS baru."
+            gpsOff -> "GPS mati. Aktifkan lokasi untuk melanjutkan."
+            Session.prompt!=null -> "Konfirmasi admin · buka aplikasi untuk menjawab"
+            else -> body
+        }
         return Notification.Builder(this,CHANNEL).setContentTitle(if(onBreak) "PPA Connect — Istirahat" else TITLE).setContentText(detail)
-            .setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).setContentIntent(open).setDeleteIntent(stop)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation).setOnlyAlertOnce(Session.prompt==null).setOngoing(true).setContentIntent(open).setDeleteIntent(stop)
             .apply { if(Build.VERSION.SDK_INT>=31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
             .addAction(Notification.Action.Builder(null,"Hentikan Berbagi",stop).build()).build()
     }
@@ -79,6 +85,8 @@ class RadarService:Service(){
             api=Session.api!!
             Session.service=this
             Session.last=0
+            Session.gps="Menunggu"
+            Session.network="Memeriksa"
             Session.message="Memeriksa shift…"
             startForeground(10,notification())
             io.execute {begin(intent.getBooleanExtra("stationary",false),intent.getBooleanExtra("autoResume",false))}
@@ -89,7 +97,8 @@ class RadarService:Service(){
     private fun begin(stationary:Boolean,autoResume:Boolean){
         try {
             val info=api.request(RADIUS)
-            check(info.getInt("protocol")==10 && info.getDouble("seconds")>0)
+            if(info.optDouble("seconds",0.0)<=0.0) return finish(info.optString("status","Belum ada shift hari ini"))
+            check(info.getInt("protocol")==10)
             val plan=info.getJSONObject("plan")
             fence=Fence(plan)
             shift=info.getInt("shift")
@@ -109,9 +118,40 @@ class RadarService:Service(){
             Session.network="Terhubung"
             Session.message="Menunggu dua bacaan aman"
             lastSignal=now()
-            subscribe(12)
+            freshAfter=now()
+            if(gps()) subscribe(12) else guarded { }
+            if(ended) return
             io.scheduleWithFixedDelay({guarded{tick()}},1,1,SECONDS)
-        } catch(e:Exception){finish("Periksa login, jaringan, shift aktif dan peta V10.")}
+        } catch(e:Refused){refused(e)}
+        catch(e:Exception){finish("Periksa koneksi dan ketersediaan peta Wara.")}
+    }
+
+    private fun refused(e:Refused){
+        if(e.status==401 && Session.api===api) Session.api=null
+        finish(when(e.status){
+            401 -> "Sesi berakhir. Silakan masuk kembali."
+            409 -> "Sesi diganti atau server dimulai ulang. Mulai lagi saat shift aktif."
+            else -> "Sesi berakhir. Periksa login dan shift."
+        })
+    }
+
+    @Synchronized private fun releaseGps(){
+        val old=callback
+        callback=null
+        old?.let{runCatching {fused.removeLocationUpdates(it)}}
+        interval=0
+        previous=null
+    }
+
+    private fun disableGps(){
+        gpsOff=true
+        releaseGps()
+        Session.gps="Nonaktif"
+        send(null,true)
+        if(!ended && !onBreak){
+            Session.message="GPS mati · aktifkan Lokasi di HP"
+            notifications.notify(10,notification())
+        }
     }
 
     private fun limit(sent:Long,result:JSONObject){
@@ -124,27 +164,25 @@ class RadarService:Service(){
     }
     // Serialized with location callbacks. The fused request itself expires at noon.
     private fun pauseForLunch():Boolean {
-        if(resumeAt==0L || now()<deadline) return false
+        val state=phase(now(),deadline,resumeAt,finalEnd)
+        if(state==ShiftPhase.WORK) return false
+        if(state==ShiftPhase.END){
+            finish("Jeda atau akhir shift. Berbagi berhenti.")
+            return true
+        }
         if(!onBreak){
             onBreak=true
-            val old=callback
-            callback=null
-            old?.let{runCatching {fused.removeLocationUpdates(it)}}
-            previous=null
+            releaseGps()
             Session.prompt=null
             Session.gps="Nonaktif"
             Session.message="Istirahat · GPS dijeda sampai 13.00 WITA"
             notifications.notify(10,notification())
         }
-        if(now()>=finalEnd) {
-            finish("Shift selesai.")
-            return true
-        }
-        if(now()<resumeAt) return true
+        if(state==ShiftPhase.PAUSE) return true
         deadline=finalEnd
         resumeAt=0
         reconnect=true
-        retry=0
+        retry.clear()
         Session.message="Memeriksa kembali shift dan sesi…"
         return false
     }
@@ -154,16 +192,11 @@ class RadarService:Service(){
             finish("Izin atau sesi berakhir.")
             return false
         }
-        if(pauseForLunch()) return false
-        if(now()>=deadline){
-            finish("Shift, izin atau sesi berakhir.")
-            return false
-        }
-        return true
+        return !pauseForLunch()
     }
 
     @SuppressLint("MissingPermission")
-    private fun subscribe(seconds:Long,force:Boolean=false){
+    @Synchronized private fun subscribe(seconds:Long,force:Boolean=false){
         if(!active() || (!force && interval==seconds)) return
         interval=seconds
         callback?.let{fused.removeLocationUpdates(it)}
@@ -186,64 +219,72 @@ class RadarService:Service(){
     private fun gps()=getSystemService(LocationManager::class.java).isProviderEnabled(LocationManager.GPS_PROVIDER)
     private fun guarded(block:()->Unit){
         try {
-            if(!active() || now()<retry) return
+            if(!active()) return
+            if(now()-lastSignal>5000 && notifications.activeNotifications.none{it.id==10})
+                return finish("Notifikasi ditutup.")
+            if(now()<retry.next) return
             if(BuildConfig.ORIGIN!="https://localhost:8443" && !online()) return disconnected()
-            if(reconnect || now()-lastSignal>=44000){
+            val enabled=gps()
+            if(!enabled && !gpsOff && !onBreak && !reconnect) return disableGps()
+            if(reconnect || (gpsOff && enabled) || now()-lastSignal>=44000){
+                releaseGps()
                 send(null,true)
-                if(ended || resumeAt!=0L && onBreak) return
-                if(onBreak){
-                    onBreak=false
-                    notifications.notify(10,notification())
-                }
+                if(!active() || resumeAt!=0L && onBreak) return
+                onBreak=false
                 reconnect=false
+                gpsOff=!enabled
                 freshAfter=now()
-                subscribe(12,true)
+                Session.gps=if(enabled) "Mencari sinyal" else "Nonaktif"
+                Session.message=if(enabled) "Menunggu GPS baru" else "GPS mati · aktifkan Lokasi di HP"
+                notifications.notify(10,notification())
+                if(enabled) subscribe(12,true)
                 return
             }
+            if(!enabled) return
             block()
         } catch(e:Refused){
-            if(resumeAt>0 && now()>=deadline) active()
-            else if(e.status>=500 || e.status==429) disconnected()
-            else finish("Sesi berakhir. Periksa login dan shift.")
+            if(resumeAt>0 && now()>=deadline && e.status==403) active()
+            else if(e.status>=500 || e.status==429 || e.status==408) disconnected()
+            else refused(e)
         } catch(e:java.io.IOException){disconnected()}
         catch(e:Exception){finish("GPS dihentikan. Periksa izin atau konfigurasi.")}
     }
     private fun disconnected(){
-        previous=null
+        if(ended) return
+        releaseGps()
+        val changed=!reconnect
         reconnect=true
+        Session.gps="Dijeda"
         Session.network="Koneksi terputus"
         Session.message="Menunggu koneksi dan GPS baru"
-        retry=now()+backoff*1000
-        backoff=minOf(32,backoff*2)
+        retry.failed(now())
         prompt(null)
+        if(changed) runCatching {notifications.notify(10,notification())}
     }
     private fun tick(){
-        // Recent Android versions let a user dismiss an ongoing notification.
-        if(now()-lastSignal>5000 && notifications.activeNotifications.none{it.id==10})
-            return finish("Notifikasi ditutup.")
-        val disabled=!gps()
-        if((disabled && Session.gps!="Nonaktif") || now()-lastSignal>(interval+6)*1000){
-            Session.gps=if(disabled) "Nonaktif" else "Belum tersedia"
+        if(now()-lastSignal>(interval+6)*1000){
+            Session.gps="Belum tersedia"
             previous=null
             send(null,true)
         }
     }
     private fun sample(fix:Location){
         val stamp=fix.elapsedRealtimeNanos/1000000
-        if(!gps() || stamp<=freshAfter || now()-stamp !in 0L..8000L ||
-            System.currentTimeMillis()-fix.time !in -1000L..8000L || !fix.hasAccuracy()) return
+        if(!gps() || !fix.hasAccuracy() ||
+            !freshFix(now(),stamp,freshAfter,System.currentTimeMillis()-fix.time,fix.accuracy)) return
         freshAfter=stamp
+        Session.gps="±${ceil(fix.accuracy.toDouble()).toInt()} m"
         val reading=fence.check(fix.latitude,fix.longitude,fix.accuracy.toDouble())
         if(reading.outside){
             previous=null
             send(null,false)
-            Session.message="Di luar pagar · posisi tidak dikirim"
+            if(!ended && !onBreak && !reconnect) Session.message="Di luar pagar · posisi tidak dikirim"
             return
         }
-        Session.gps="±${ceil(fix.accuracy.toDouble()).toInt()} m"
         val still=previous?.let{it.distanceTo(fix)<5 && (!fix.hasSpeed() || fix.speed<0.6)}==true
         previous=if(reading.position==null) null else fix
         send(reading.position?.put("sampled",fix.time),false)
+        if(ended || reconnect || onBreak) return
         val low=getSystemService(PowerManager::class.java).isPowerSaveMode ||
             getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) in 0..20
         subscribe(intervalSeconds(still,low))
@@ -253,7 +294,10 @@ class RadarService:Service(){
         if(!active() || (onBreak && position!=null)) return
         val sent=now()
         val data=fields().put("sequence",++sequence).put("unavailable",unavailable)
-        if(position!=null) data.put("position",position)
+        if(position!=null) {
+            if(ended || !gps() || !allowed(this)) return
+            data.put("position",position)
+        }
         val result=try {
             api.request("$RADIUS/inside",data)
         } catch(e:Refused){
@@ -266,7 +310,7 @@ class RadarService:Service(){
         if(!active() || (onBreak && position!=null)) return
         limit(sent,result)
         lastSignal=sent
-        backoff=2
+        retry.clear()
         Session.network="Terhubung"
         if(position!=null) Session.last=position.getLong("sampled")
         Session.message=when {
@@ -301,7 +345,7 @@ class RadarService:Service(){
         ended=true
         main.post {
             main.removeCallbacks(endShift)
-            callback?.let{runCatching {fused.removeLocationUpdates(it)}}
+            releaseGps()
             Session.service=null
             Session.prompt=null
             Session.message=reason

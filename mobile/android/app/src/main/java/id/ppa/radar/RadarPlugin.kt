@@ -3,6 +3,9 @@ package id.ppa.radar
 import android.Manifest.permission.*
 import android.content.Intent
 import android.os.Build
+import android.location.LocationManager
+import android.provider.Settings
+import android.net.Uri
 import androidx.lifecycle.Lifecycle
 import com.getcapacitor.*
 import com.getcapacitor.annotation.*
@@ -24,15 +27,26 @@ class RadarPlugin:Plugin(){
                     .put("otp",call.getString("otp",""))
                 val result=Api().request("/api/auth/login",body)
                 Session.api=Api(result.getString("access_token"))
+                Session.network="Terhubung"
                 Session.message="Silakan mulai saat shift aktif."
                 call.resolve()
-            } catch(e:Exception){call.reject("Login gagal. Periksa akun, OTP dan koneksi internet.")}
+            } catch(e:Refused){
+                call.reject(when(e.status){
+                    428 -> "Masukkan OTP atau kode pemulihan."
+                    429 -> "Terlalu banyak percobaan. Tunggu sebelum masuk kembali."
+                    401 -> "Periksa email, kata sandi dan OTP."
+                    else -> "Login gagal. Coba lagi nanti."
+                })
+            } catch(e:Exception){call.reject("Tidak dapat terhubung. Periksa koneksi internet.")}
         }
     }
 
     @PluginMethod fun status(call:PluginCall){
         val state=JSObject()
         state.put("server",BuildConfig.ORIGIN)
+        state.put("version",BuildConfig.VERSION_NAME)
+        state.put("ready",allowed(context))
+        state.put("deviceGps",context.getSystemService(LocationManager::class.java).isProviderEnabled(LocationManager.GPS_PROVIDER))
         state.put("login",Session.api!=null)
         state.put("active",Session.service!=null)
         state.put("gps",Session.gps)
@@ -41,6 +55,32 @@ class RadarPlugin:Plugin(){
         state.put("message",Session.message)
         state.put("prompt",Session.prompt)
         call.resolve(state)
+    }
+
+    @PluginMethod fun schedule(call:PluginCall){
+        val api=Session.api ?: return call.reject("Masuk kembali.")
+        worker.execute {
+            try {
+                val info=api.request(RADIUS)
+                if(Session.api!==api) return@execute call.reject("Sesi berubah.")
+                val state=JSObject()
+                state.put("status",info.optString("status","Belum ada shift hari ini"))
+                state.put("end",info.optString("end",""))
+                state.put("available",info.optDouble("seconds",0.0)>0 && info.optJSONObject("plan")!=null)
+                call.resolve(state)
+            } catch(e:Exception){
+                call.reject(if(e is Refused && e.status==401) "Sesi berakhir. Masuk kembali." else "Jadwal belum tersedia. Periksa jaringan.")
+            }
+        }
+    }
+
+    @PluginMethod fun settings(call:PluginCall){
+        val intent=if(call.getBoolean("gps")==true) Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
+            else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:"+context.packageName))
+        activity.runOnUiThread {
+            try {activity.startActivity(intent); call.resolve()}
+            catch(e:Exception){call.reject("Buka Pengaturan HP untuk memeriksa izin aplikasi.")}
+        }
     }
 
     @PluginMethod fun start(call:PluginCall){
