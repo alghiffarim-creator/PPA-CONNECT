@@ -11,3 +11,6 @@
 .radar-download a:hover{background:#005144}
 .radar-download a:focus-visible{outline:3px solid var(--fg);outline-offset:3px}
 @media(max-width:640px){.radar-download{padding:14px;gap:10px}.radar-download>div{flex-basis:65%}.radar-download a{width:100%}}
+.apk-integrity{margin-top:6px;font-size:13px}
+.apk-integrity summary{cursor:pointer;color:var(--accent);font-weight:650}
+.apk-integrity code{display:block;overflow-wrap:anywhere;user-select:all;font-size:12px;line-height:1.5;margin-top:6px}

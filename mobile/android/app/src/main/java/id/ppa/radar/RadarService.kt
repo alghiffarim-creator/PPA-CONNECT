@@ -81,6 +81,7 @@ class RadarService:Service(){
         if(Session.service!=null || ended) return START_NOT_STICKY
         try {
             notifications.createNotificationChannel(NotificationChannel(CHANNEL,"Live Radar",NotificationManager.IMPORTANCE_DEFAULT))
+            check(ReleaseIntegrity.verified(this))
             check(allowed(this))
             api=Session.api!!
             Session.service=this

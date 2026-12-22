@@ -10,7 +10,7 @@ const path=require('node:path')
   const errors=[]
   p.on('pageerror',e=>errors.push(e.message))
   await p.addInitScript(()=>{
-    const state={login:false,active:false,version:'10.4',deviceGps:false,ready:false,server:'https://example.invalid',message:'',network:'',gps:''}
+    const state={login:false,active:false,version:'10.5',deviceGps:false,ready:false,server:'https://example.invalid',message:'',network:'',gps:''}
     window.calls=[]
     window.Capacitor={Plugins:{Radar:{
       status:async()=>state,
@@ -32,6 +32,7 @@ const path=require('node:path')
   await p.fill('#password','fixture')
   await p.click('#login button')
   await p.getByText(/Dalam shift/).waitFor()
+  assert.equal(await p.textContent('#build'),'V10.5')
   await p.click('#gpsSettings')
   assert.equal(await p.isChecked('#resume'),false)
   await p.check('#resume')

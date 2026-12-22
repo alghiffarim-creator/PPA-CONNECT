@@ -335,10 +335,17 @@ def seed_admin():
             db.commit()
     finally: db.close()
 
-@app.get("/api/downloads/PPA-Radar-V10.4-Android.apk", response_class=FileResponse)
+RADAR_APK_SHA256 = "79f7eace2b08bc4189c7dcae3ea9fe8c25831080cd61c2f8073a1030367dcf25"
+
+
+@app.get("/api/downloads/PPA-Radar-V10.5-Android.apk", response_class=FileResponse)
 def android_radar_download(user: User = Depends(current_user)):
-    apk = Path(__file__).parent / "downloads" / "PPA-Radar-V10.4-Android.apk"
-    return FileResponse(apk, filename=apk.name, media_type="application/vnd.android.package-archive")
+    apk = Path(__file__).parent / "downloads" / "PPA-Radar-V10.5-Android.apk"
+    # Serve only the release that passed the offline scan, even for range requests.
+    if not apk.is_file() or hashlib.sha256(apk.read_bytes()).hexdigest() != RADAR_APK_SHA256:
+        raise HTTPException(503, "APK belum dapat diverifikasi. Hubungi admin.")
+    return FileResponse(apk, filename=apk.name, media_type="application/vnd.android.package-archive",
+                        headers={"X-Checksum-SHA256": RADAR_APK_SHA256})
 
 
 @app.get("/api/health")

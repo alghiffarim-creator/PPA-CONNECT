@@ -32,9 +32,14 @@ export function HomePage({auth,user,employeeGroups,totalUnread,open,motionEnable
  return <div className="social-home"><header className="home-hero"><div><span className="home-kicker">PPA DIGITAL WORKSPACE <i/></span><h2>{greet}, {user.name}!</h2><p>Terhubung, berkolaborasi, dan bergerak bersama.</p><small>{clock.toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · {user.department}</small><button className="home-hero-btn" onClick={()=>open('chat')}>Buka pesan <ArrowRight size={16}/></button></div><img className="home-hero-logo" src="/ppa-logo.png" alt="Logo PPA"/></header>
   <section className="radar-download" aria-label="PPA Radar Android">
     <Smartphone size={22} aria-hidden="true"/>
-    <div><strong>PPA Radar untuk Android</strong><small>Android 8 ke atas · Google Play Services · 3,6 MB</small></div>
-    <a href="/api/downloads/PPA-Radar-V10.4-Android.apk" download="PPA-Radar-V10.4-Android.apk">
-      <Download size={17} aria-hidden="true"/> Unduh APK Android V10.4
+    <div><strong>PPA Radar untuk Android</strong><small>Android 8 ke atas · Google Play Services · 3,6 MB</small>
+      <details className="apk-integrity"><summary>Periksa SHA-256</summary>
+        <small>Cocokkan dengan SHA-256 file unduhan sebelum instalasi. Jika berbeda, jangan instal dan hubungi admin.</small>
+        <code>79f7eace2b08bc4189c7dcae3ea9fe8c25831080cd61c2f8073a1030367dcf25</code>
+      </details>
+    </div>
+    <a href="/api/downloads/PPA-Radar-V10.5-Android.apk" download="PPA-Radar-V10.5-Android.apk">
+      <Download size={17} aria-hidden="true"/> Unduh APK Android V10.5
     </a>
   </section>
   <div className="home-stats">

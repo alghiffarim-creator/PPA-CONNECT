@@ -22,7 +22,7 @@ class RadarPlugin:Plugin(){
     @PluginMethod fun login(call:PluginCall){
         worker.execute {
             try {
-                check(Session.api==null)
+                check(Session.api==null && ReleaseIntegrity.verified(context))
                 val body=JSONObject().put("email",call.getString("email")).put("password",call.getString("password"))
                     .put("otp",call.getString("otp",""))
                 val result=Api().request("/api/auth/login",body)
@@ -124,6 +124,7 @@ class RadarPlugin:Plugin(){
             worker.execute {
                 try {api?.request("/api/auth/logout",JSONObject());call.resolve()}
                 catch(e:Exception){call.reject("Keluar lokal. Pencabutan sesi server belum terkonfirmasi.")}
+                finally {api?.invalidate()}
             }
         }
     }
