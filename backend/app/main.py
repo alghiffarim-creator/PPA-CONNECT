@@ -335,6 +335,12 @@ def seed_admin():
             db.commit()
     finally: db.close()
 
+@app.get("/api/downloads/PPA-Radar-V10.4-Android.apk", response_class=FileResponse)
+def android_radar_download(user: User = Depends(current_user)):
+    apk = Path(__file__).parent / "downloads" / "PPA-Radar-V10.4-Android.apk"
+    return FileResponse(apk, filename=apk.name, media_type="application/vnd.android.package-archive")
+
+
 @app.get("/api/health")
 def health(): return {"status":"ok","service":"PPA CONNECT API","version":"3.0.2"}
 

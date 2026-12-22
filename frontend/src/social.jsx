@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {MessageCircle,Users,FolderOpen,Megaphone,Camera,BarChart3,ArrowRight,RefreshCw,Heart,CheckCircle,Trash2,Plus,X,Smile,Search,Clock,Image,Send} from 'lucide-react';
+import {Download,Smartphone,MessageCircle,Users,FolderOpen,Megaphone,Camera,BarChart3,ArrowRight,RefreshCw,Heart,CheckCircle,Trash2,Plus,X,Smile,Search,Clock,Image,Send} from 'lucide-react';
 import './social.css';
 import {ProductivityOverview} from './productivity.jsx';
 import {motion} from 'motion/react';
@@ -30,6 +30,13 @@ export function HomePage({auth,user,employeeGroups,totalUnread,open,motionEnable
  ];
  const links=[['chat',MessageCircle,'Mulai percakapan','Terhubung dengan rekan kerja'],['news',Megaphone,'PPA News','Informasi resmi tim'],['moments',Camera,'PPA Moments','Bagikan aktivitas hari ini'],['polls',BarChart3,'Polling','Ambil keputusan bersama'],['groups',Users,'Grup kerja','Kolaborasi tim'],['data',FolderOpen,'Data perusahaan','Dokumen internal']];
  return <div className="social-home"><header className="home-hero"><div><span className="home-kicker">PPA DIGITAL WORKSPACE <i/></span><h2>{greet}, {user.name}!</h2><p>Terhubung, berkolaborasi, dan bergerak bersama.</p><small>{clock.toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · {user.department}</small><button className="home-hero-btn" onClick={()=>open('chat')}>Buka pesan <ArrowRight size={16}/></button></div><img className="home-hero-logo" src="/ppa-logo.png" alt="Logo PPA"/></header>
+  <section className="radar-download" aria-label="PPA Radar Android">
+    <Smartphone size={22} aria-hidden="true"/>
+    <div><strong>PPA Radar untuk Android</strong><small>Android 8 ke atas · Google Play Services · 3,6 MB</small></div>
+    <a href="/api/downloads/PPA-Radar-V10.4-Android.apk" download="PPA-Radar-V10.4-Android.apk">
+      <Download size={17} aria-hidden="true"/> Unduh APK Android V10.4
+    </a>
+  </section>
   <div className="home-stats">
     {stats.map(({id, label, n, Icon, page}) =>
       <motion.button key={id} className="social-card home-stat ppa-motion-card"
