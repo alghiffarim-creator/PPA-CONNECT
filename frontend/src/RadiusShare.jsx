@@ -216,7 +216,7 @@ export function RadiusShare({auth, home}) {
 
   if (sharing || notice) return <section className="location-strip" aria-label="Berbagi lokasi Wara">
     <MapPin size={17} aria-hidden="true"/>
-    <span role="status">{sharing ? 'GPS Wara V9 · ' : ''}{message}</span>
+    <span role="status">{sharing ? 'GPS Wara V10 · Web · ' : ''}{message}</span>
     {sharing && prompt && <div className="wara-question" role="alert"><strong>Admin · {prompt.reason}</strong>
       {['Sedang bekerja','Bekerja di tempat','Istirahat','Perlu bantuan'].map(a=>
         <button key={a} className="secondary" onClick={()=>reply(a)}>{a==='Istirahat'?'Istirahat dan berhenti berbagi':a}</button>)}</div>}
@@ -226,7 +226,7 @@ export function RadiusShare({auth, home}) {
   if (!home || !info?.shift) return null;
   return <section className="radius-share location-start">
     <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
-      <p>Radar V9 · GPS kurang akurat bisa tampil sebagai estimasi.  Cakupan seluruh kompleks di dalam pagar Mess Wara. Hanya musala yang dikecualikan. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin disembunyikan saat batas belum pasti atau jangkauan GPS menyentuh musala. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
+      <p>Radar V10 · Untuk berbagi saat layar terkunci, mulai dari aplikasi Android PPA Radar V10. GPS kurang akurat bisa tampil sebagai estimasi.  Cakupan seluruh kompleks di dalam pagar Mess Wara. Hanya musala yang dikecualikan. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin disembunyikan saat batas belum pasti atau jangkauan GPS menyentuh musala. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
       <p>Setelah 20 menit tanpa perpindahan terukur, admin dapat meminta konfirmasi selama tab aktif.</p>
       <label><input type="checkbox" checked={stationary} onChange={e=>setStationary(e.target.checked)}/> Tugas stasioner · tanpa hitungan diam</label>
       <label><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)}/> Izinkan nada konfirmasi di tab ini</label>

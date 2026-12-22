@@ -4,6 +4,8 @@ apply plugin: "org.jetbrains.kotlin.android"
 def origin = providers.gradleProperty("radarOrigin").getOrElse("https://localhost:8443")
 if (!(origin ==~ /https:\/\/[A-Za-z0-9.-]+(:[0-9]+)?/)) throw new GradleException("HTTPS origin required")
 
+def productionRadar = origin == "https://ppa-connect-production.up.railway.app"
+
 android {
     buildFeatures { buildConfig true }
     kotlinOptions { jvmTarget = "21" }
@@ -11,11 +13,12 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
         buildConfigField "String", "ORIGIN", "\"$origin\""
-        applicationId "id.ppa.radar"
+        applicationId (productionRadar ? "id.ppa.radar.production" : "id.ppa.radar")
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
+        manifestPlaceholders = [radarTitle: "PPA Connect Radar"]
         versionCode 1
-        versionName "10.0-test"
+        versionName (productionRadar ? "10.0" : "10.0-test")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -25,6 +28,7 @@ android {
     }
     buildTypes {
         release {
+            manifestPlaceholders = [radarTitle: productionRadar ? "PPA Radar V10" : "PPA Connect Radar"]
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

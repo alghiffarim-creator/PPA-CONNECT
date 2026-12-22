@@ -3,6 +3,7 @@ const el = id => document.getElementById(id)
 const wita = new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Makassar',timeStyle:'medium'})
 async function refresh(){
   const state = await radar.status()
+  el('build').textContent=state.server==='https://ppa-connect-production.up.railway.app' ? 'V10 · PROD' : 'V10 · UJI'
   el('login').hidden=state.login
   el('session').hidden=!state.login
   el('consent').hidden=state.active

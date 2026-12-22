@@ -106,8 +106,8 @@ class Compound(unittest.TestCase):
             self.assertIsNone(wara.approved_point(e,n,13))
             r=math.hypot(12,plan["localMargin"])
             for degree in range(360):
-                t=math.radians(degree)
-                x,y,_=wara.project_fix(n+r*math.cos(t),e+r*math.sin(t))
+                angle=math.radians(degree)
+                x,y,_=wara.project_fix(n+r*math.cos(angle),e+r*math.sin(angle))
                 self.assertEqual(wara.ring_relation(x,y,plan["fence"],0),1)
             for pt,acc in [((660,370),20),((420,645),10),((660,691),5)]:
                 self.assertIsNotNone(wara.approved_point(*wara.local(pt)[::-1],acc))

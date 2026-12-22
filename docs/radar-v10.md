@@ -1,6 +1,7 @@
 # PPA Connect Live Radar V10 | Panduan uji
+> Dokumen ini membahas staging. Untuk akun karyawan yang sudah ada, lihat [panduan production](radar-v10-production.md).
 
-Branch `dev/live-radar-v10` berbasis V9 `3d823fe`. APK debug ini untuk uji lokal melalui USB. Belum ada deployment atau alamat staging publik. Gunakan perangkat uji dan akun khusus. Baca [laporan verifikasi](radar-v10-tests.md) sebelum uji lapangan.
+Branch `dev/live-radar-v10` berbasis V9 `3d823fe`. APK debug ini untuk uji lokal melalui USB. Staging jaringan memiliki konfigurasi tersendiri. Gunakan perangkat uji dan akun khusus. Baca [laporan verifikasi](radar-v10-tests.md) sebelum uji lapangan.
 
 ## Perubahan V9 ke V10
 
@@ -64,4 +65,4 @@ APK ada di `mobile/android/app/build/outputs/apk/debug/app-debug.apk`. Untuk uji
 
 1. Hentikan berbagi dan logout setiap perangkat uji. Jika perangkat hilang, cabut sesi login perangkat dari sistem akun. Periksa tidak ada pin setelah 45 detik. Untuk uji USB, putus penerusan dengan `adb reverse --remove tcp:8443`, hapus CA uji di HP dan browser, nonaktifkan USB debugging dan hentikan server.
 2. Hapus APK uji melalui pengaturan atau `adb uninstall id.ppa.radar` bila data aplikasi uji boleh dihapus. Jangan menghapus data website.
-3. Bila staging sudah memakai V10, kembalikan frontend dan backend bersama ke artefak V9 `3d823fe` serta konfigurasi akses lama. Restart satu worker untuk menghapus sesi radar sementara. Tidak perlu migrasi balik atau pemulihan database. Uji login, chat, voice note, panggilan, jadwal, musala dan berhenti berbagi. Production tidak diubah dalam pekerjaan ini.
+3. Bila staging sudah memakai V10, kembalikan frontend dan backend bersama ke artefak V9 `3d823fe` serta konfigurasi akses lama. Restart satu worker untuk menghapus sesi radar sementara. Tidak perlu migrasi balik atau pemulihan database. Uji login, chat, voice note, panggilan, jadwal, musala dan berhenti berbagi. Prosedur ini hanya berlaku untuk staging.

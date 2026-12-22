@@ -26,7 +26,7 @@ class RadarPlugin:Plugin(){
                 Session.api=Api(result.getString("access_token"))
                 Session.message="Silakan mulai saat shift aktif."
                 call.resolve()
-            } catch(e:Exception){call.reject("Login gagal. Periksa akun, OTP dan koneksi staging.")}
+            } catch(e:Exception){call.reject("Login gagal. Periksa akun, OTP dan koneksi internet.")}
         }
     }
 
