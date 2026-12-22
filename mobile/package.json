@@ -1,1 +1,1 @@
-{"name":"ppa-radar","private":true,"dependencies":{"@capacitor/android":"^7.6.11","@capacitor/cli":"^7.6.11","@capacitor/core":"^7.6.11"}}
+{"name":"ppa-radar","private":true,"dependencies":{"@capacitor/android":"^7.6.11","@capacitor/cli":"^7.6.11","@capacitor/core":"^7.6.11","@capacitor/ios":"^7.6.11"}}

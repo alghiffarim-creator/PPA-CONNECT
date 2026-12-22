@@ -92,6 +92,26 @@ class V10(unittest.TestCase):
                 self.assertEqual(post(1, "inside", key=keys[1], sequence=3).status_code, 401)
                 with patch.object(radar, "site_now", return_value=day.replace(hour=12)):
                     self.assertEqual(post(2, "inside", key=keys[2], sequence=3).status_code, 403)
+                # Auto-resume keeps only the consenting key across lunch.
+                with patch.object(radius, "monotonic", return_value=t):
+                    opt = post(3, "start", precise=True, scope=plan["scope"], version=plan["version"],
+                               accepted_policy=plan["policy"], auto_resume=True).raise_for_status().json()
+                    self.assertEqual((opt["seconds"], opt["resume_in"], opt["end_in"]), (10800,14400,25200))
+                    keys[3] = opt["key"]
+                with (patch.object(radar, "site_now", return_value=day.replace(hour=12)),
+                      patch.object(radius, "monotonic", return_value=t+10800)):
+                    self.assertEqual(post(3, "inside", key=keys[3], sequence=1).status_code, 403)
+                with (patch.object(radar, "site_now", return_value=day.replace(hour=13)),
+                      patch.object(radius, "monotonic", return_value=t+14401)):
+                    self.assertEqual(post(2, "inside", key=keys[2], sequence=4).status_code, 409)
+                    self.assertEqual(fix(3, 1, 14401).status_code, 409)
+                    self.assertFalse(post(3, "inside", key=keys[3], sequence=2, unavailable=True).json()["visible"])
+                    for seq, elapsed in [(3,14402),(4,14414)]:
+                        with (patch.object(radius, "monotonic", return_value=t+elapsed),
+                              patch.object(radius, "time", return_value=ts/1000+elapsed)):
+                            self.assertEqual(fix(3, seq, elapsed).json()["visible"], seq==4)
+                with patch.object(radar, "site_now", return_value=day.replace(hour=16)):
+                    self.assertEqual(post(3, "inside", key=keys[3], sequence=5).status_code, 403)
             finally:
                 db.query(radar.FieldShift).filter(radar.FieldShift.id.in_(shifts)).delete()
                 for item in sessions + users:

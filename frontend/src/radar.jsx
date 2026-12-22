@@ -77,16 +77,17 @@ function Marker({person, selected, select, offset}) {
 }
 
 const sharingLabels = {
-  visible: 'Pin terlihat',
+  visible: 'Live',
+  estimate: 'Estimasi',
   stopped: 'Shift selesai',
   paused: 'Istirahat',
   scheduled: 'Belum mulai',
   uncertain: 'Lokasi belum pasti · Pin disembunyikan',
   waiting: 'Menunggu GPS',
-  unavailable: '🔴 Offline · GPS tidak tersedia',
-  idle: '⚫ Berbagi lokasi dihentikan',
-  expired: '🟠 Koneksi terputus',
-  offline: '🔴 Offline',
+  unavailable: 'Offline · GPS tidak tersedia',
+  idle: 'Berbagi lokasi dihentikan',
+  expired: 'Koneksi terputus',
+  offline: 'Offline',
 };
 
 function SharingStatus({person, sent}) {
@@ -103,11 +104,12 @@ function SharingStatus({person, sent}) {
     : !person.radius_seconds ? (person.signal==='late' ? 'expired' : person.signal || 'idle')
     : elapsed >= person.radius_seconds || (person.position && person.position.age + elapsed >= 45) ? 'expired'
     : person.share_state === 'visible' && !person.position ? 'unavailable'
+    : person.share_state === 'visible' && person.position.accuracy > 5 ? 'estimate'
     : person.share_state || 'waiting';
   return <div className="wara-presence" data-state={state}>
     <Portrait person={person}/>
     <div><strong>{person.name}</strong>
-      <div className="wara-state">{state==='visible' && person.position ? (person.position.accuracy>5?'🟡 Estimasi':'🟢 Live')+' · ±'+person.position.accuracy+' m' : sharingLabels[state]}</div>
+      <div className="wara-state">{sharingLabels[state]}{(state==='visible' || state==='estimate') && ' · ±'+person.position.accuracy+' m'}</div>
       {person.last_fix && <div>Pembaruan terakhir {wita.format(person.last_fix)} WITA</div>}
       {person.radius_seconds > elapsed && person.update_age != null &&
         <div>Update {Math.floor(person.update_age+elapsed)} detik lalu</div>}
@@ -182,9 +184,9 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
     </div></header>
     <details className="radius-roster"><summary>{active.length} berbagi · {visible.length} pin terlihat · Musala privat · Info GPS</summary>
 
-      <p>{enabled ? 'Ungu untuk estimasi di atas ±5 m dan oranye di atas ±15 m. Garis menunjukkan jangkauan GPS beserta margin denah. Pin disembunyikan bila jangkauan menyentuh pagar atau musala.' : 'Konfigurasi zona belum tersedia.'}</p>
+      <p>{enabled ? 'Cincin kuning menandai estimasi di atas ±5 m. Di atas ±15 m, estimasi tergolong luas. Garis menunjukkan jangkauan GPS beserta margin denah. Pin disembunyikan bila jangkauan menyentuh pagar atau musala.' : 'Konfigurasi zona belum tersedia.'}</p>
       <div className="wara-legend" aria-label="Status berbagi">
-        <span>GPS baik</span><span>Estimasi</span><span className="wide-key">Estimasi luas</span>
+        <span>Live</span><span>Estimasi</span><span>Koneksi terputus</span><span>Offline</span><span>Berbagi dihentikan</span>
         
       </div>
       {enabled && plan.checkErrorsM && <details><summary>Margin lokal {plan.localMargin} m · Global {plan.margin}–{plan.maxMargin} m</summary>
@@ -204,7 +206,7 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
             <circle className={scan?'live-wave':''} cx={cx} cy={cy} r="20" fill="none" stroke="#0d9488" strokeWidth="2"/>
             <polygon points={plan.fence.join(' ')} fill="#16b981" fillOpacity=".035" stroke="#007354" strokeWidth="2" strokeDasharray="6 3"/>
             {visible.filter(p=>p.id===selected || p.position.accuracy>5).map(p=>{
-              const tone=p.position.accuracy>15?'#cd540b':p.position.accuracy>5?'#7537a3':'#0369a1';
+              const tone=p.position.accuracy>5?'#b28700':'#008867';
               return <polygon key={p.id} data-gps-range="" points={rangePoints(p.position,plan)}
                 fill={tone} fillOpacity={p.id===selected ? .19 : .09} stroke={tone} strokeDasharray={p.id===selected?'none':'6 4'} strokeWidth="2"/>;
             })}

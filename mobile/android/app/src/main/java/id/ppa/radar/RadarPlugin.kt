@@ -57,6 +57,7 @@ class RadarPlugin:Plugin(){
                 check(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && Session.api!=null)
                 check(allowed(context))
                 context.startForegroundService(Intent(context,RadarService::class.java)
+                    .putExtra("autoResume",call.getBoolean("autoResume",false)==true)
                     .putExtra("stationary",call.getBoolean("stationary",false)==true))
                 call.resolve()
             } catch(e:Exception){call.reject("Buka aplikasi, izinkan lokasi presisi dan notifikasi, lalu coba lagi.")}

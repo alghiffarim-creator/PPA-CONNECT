@@ -151,6 +151,7 @@ class Start(BaseModel):
 
 
 class Begin(Start):
+    auto_resume: bool = False
     accepted_policy: str = ""
     precise: bool = False
     stationary: bool = False
@@ -181,8 +182,8 @@ def store(key, record, delay):
     asyncio.get_running_loop().call_later(delay, expire, key, record.deadline)
 
 
-def check_window(data, shift):
-    seconds = window(shift, radar.site_now()) if shift and data.shift == shift.id else 0
+def check_window(data, shift, now=None):
+    seconds = window(shift, now or radar.site_now()) if shift and data.shift == shift.id else 0
     if seconds < 1:
         raise HTTPException(403, "Shift sedang tidak aktif.")
     return seconds
@@ -190,7 +191,8 @@ def check_window(data, shift):
 
 @app.post(PATH + "/start")
 async def start(data: Begin, shift=Depends(my_shift), creds=Depends(session_credentials)):
-    seconds = check_window(data, shift)
+    now = radar.site_now()
+    seconds = check_window(data, shift, now)
     delay = min(seconds, TTL)
     session = decode_token(creds.credentials)["sid"]
     if wara.LIVE:
@@ -200,11 +202,18 @@ async def start(data: Begin, shift=Depends(my_shift), creds=Depends(session_cred
     elif data.precise and not site_projection.calibration:
         raise HTTPException(403, "Zona kerja belum terverifikasi.")
     record = Presence(session, secrets.token_hex(16), monotonic() + delay, precise=data.precise, stationary=data.stationary)
+    timing = {}
     if wara.LIVE:
-        record.until = record.deadline + seconds - delay
+        duration = seconds
+        if data.auto_resume and now.hour < 12 and shift.end > "13:00":
+            noon = now.replace(hour=13, minute=0, second=0, microsecond=0)
+            resume_in = (noon - now).total_seconds()
+            duration = resume_in + window(shift, noon)
+            timing = {"resume_in": resume_in, "end_in": duration}
+        record.until = record.deadline + duration - delay
     with _lock:
         store((shift.id, shift.user_id), record, delay)
-    return {"key": record.key, "seconds": seconds}
+    return {"key": record.key, "seconds": seconds, **timing}
 
 
 @app.post(PATH + "/inside")

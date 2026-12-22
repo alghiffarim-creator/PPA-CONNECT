@@ -28,11 +28,12 @@
 <button>Sedang bekerja</button><button>Bekerja di tempat</button><button>Perlu bantuan</button><button data-answer="Istirahat">Istirahat dan berhenti</button>
 </div>
 <div id="consent">
-<p>Selama shift, admin Wara dapat melihat foto dan posisi Anda di dalam pagar, termasuk hunian, klinik dan area istirahat. Hanya musala yang dikecualikan. Pin hilang setelah 45 detik tanpa posisi valid.</p>
-<p>GPS tetap aktif saat layar terkunci atau aplikasi ditutup selama Android mengizinkan. Hentikan lewat notifikasi atau di sini. Setelah 20 menit tanpa perpindahan, admin dapat meminta konfirmasi.</p>
+<p>Selama shift, admin Wara dapat melihat foto dan posisi Anda di dalam pagar, termasuk hunian, klinik dan area istirahat. Posisi di musala atau di luar pagar tidak dikirim. GPS tetap memeriksa di HP agar pin kembali setelah dua bacaan aman. Pin hilang setelah 45 detik tanpa posisi valid.</p>
+<p>Website boleh ditutup. Biarkan aplikasi ini berjalan di latar belakang. Periksa indikator lokasi HP. Anda dapat berhenti kapan saja di sini. Setelah 20 menit tanpa perpindahan, admin dapat meminta konfirmasi.</p>
 <label><input type="checkbox" id="stationary"> Tugas stasioner tanpa hitungan diam</label>
-<label><input type="checkbox" id="agree"> Saya setuju berbagi selama shift ini</label>
-<button id="start" disabled>Mulai Berbagi Lokasi</button>
+<label><input type="checkbox" id="resume"> Lanjut otomatis setelah istirahat jika diizinkan HP</label>
+<p>GPS berhenti pukul 12.00–13.00 WITA dan saat shift selesai. Jika aplikasi ditangguhkan, buka kembali untuk melanjutkan. Dengan menekan tombol ini Anda menyetujui berbagi selama shift ini.</p>
+<button id="start">Setuju dan Mulai Berbagi Lokasi</button>
 </div>
 <button id="stop" hidden>Hentikan Berbagi Lokasi</button>
 <button id="logout">Keluar</button>

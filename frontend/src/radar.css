@@ -74,22 +74,21 @@
 @media(max-width:500px){.location-strip{padding:6px 9px;gap:6px;font-size:12px}.location-strip .secondary{max-width:98px;white-space:normal}}
 .wara-presence{display:flex;align-items:center;gap:14px;font-size:12px;line-height:1.5;color:var(--muted);padding:4px 0 4px 6px}
 .wara-presence strong{font-size:15px;color:var(--fg)}
-.wara-presence .radar-portrait{box-shadow:0 0 0 2px var(--line)}
-.wara-presence .wara-state{display:flex;align-items:baseline;gap:6px;font-size:13px;font-weight:600;color:var(--fg)}
-.wara-state:before{content:"";display:block;width:8px;height:8px;flex:none;border-radius:50%;background:#8997aa}
-.wara-presence[data-state=visible] .wara-state:before{background:#10b981}
-.wara-presence:is([data-state=uncertain],[data-state=waiting]) .wara-state:before{background:#e69b20}
+.wara12{--live:#008867;--estimate:#f5c518;--late:#f47b15;--offline:#dc3545;--stopped:#171b23}
+.wara-presence .wara-state{font-size:13px;font-weight:600;color:var(--fg)}
 .wara-presence{--presence:#8291a4}
-.wara-presence[data-state=visible]{--presence:#079664}
-.wara-presence:is([data-state=waiting],[data-state=uncertain]){--presence:#e78a0d}
-.wara-presence:is([data-state=idle],[data-state=stopped],[data-state=paused]){--presence:#d83946}
-.wara-presence .wara-state:before{background:var(--presence)}
-.wara-presence .radar-portrait{box-shadow:0 0 0 2px var(--presence)}
+.wara-presence[data-state=visible]{--presence:var(--live)}
+.wara-presence[data-state=estimate]{--presence:var(--estimate)}
+.wara-presence[data-state=expired]{--presence:var(--late)}
+.wara-presence:is([data-state=offline],[data-state=unavailable]){--presence:var(--offline)}
+.wara-presence[data-state=idle]{--presence:var(--stopped)}
+.wara-presence .radar-portrait{overflow:hidden;box-shadow:0 0 0 2px white,0 0 0 5px var(--presence),0 0 0 6px #ffffff88}
 .wara-legend{display:flex;flex-wrap:wrap;gap:6px 13px;font-size:12px}
-.wara-legend span:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:#079664;margin-right:5px}
-.wara-legend span:nth-child(2):before{background:#e78a0d}
-.wara-legend span:nth-child(3):before{background:#8291a4}
-.wara-legend span:nth-child(4):before{background:#d83946}
+.wara-legend span:before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;border:3px solid var(--live);margin-right:5px;vertical-align:middle}
+.wara-legend span:nth-child(2):before{border-color:var(--estimate)}
+.wara-legend span:nth-child(3):before{border-color:var(--late)}
+.wara-legend span:nth-child(4):before{border-color:var(--offline)}
+.wara-legend span:nth-child(5):before{border-color:var(--stopped)}
 
 
 
@@ -112,9 +111,9 @@
 .wara12 .radius-roster{padding:0 14px}
 .wara12 .radius-roster summary{padding:7px 0}
 .wara12 .radar-viewport{padding:48px 0 10px;max-height:calc(65dvh + 60px);background-color:#e5f5f1;background-image:radial-gradient(#c1ded8 .8px,transparent .8px);background-size:14px 14px}
-.wara12 .map-person{--pin:#008867;isolation:isolate}
-.wara12 .map-person[data-estimate=true]{--pin:#7537a3}
-.wara12 .map-person[data-check=alert]{--pin:#c62441}
+.wara12 .map-person{--pin:var(--live);isolation:isolate}
+.wara12 .map-person[data-estimate=true]{--pin:var(--estimate)}
+.wara12 .map-person .radar-portrait{box-shadow:0 0 0 2px white,0 0 0 5px var(--pin)}
 .wara12 .map-person,.wara12 .map-person::after{background:var(--pin)}
 .wara12 .map-person::before{border-color:var(--pin)}
 .wara12 .map-person b{max-width:108px;overflow:hidden;text-overflow:ellipsis}
@@ -142,9 +141,4 @@
  .wara12 .map-person{scale:.8;transform-origin:50% 125%}
 }
 
-.wara12 .map-person[data-wide=true]{--pin:#cf550f}
-.wara12 .map-person[data-estimate=true] b{background:var(--pin);max-width:164px}
-.wara12 .map-person[data-estimate=true]:not([data-wide=true]) b{background:#64318a}
-.wara12 .map-person[data-wide=true] b{background:#a43b00}
-.wara12 .wara-legend span:nth-child(2):before{background:#7537a3}
-.wara12 .wara-legend span.wide-key:before{background:#cf550f}
+.wara12 .map-person[data-estimate=true] b{max-width:164px}

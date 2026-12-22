@@ -25,17 +25,14 @@ el('login').onsubmit=event=>{
   el('password').value=el('otp').value=''
   run('login',data)
 }
-function reset(){
-  el('agree').checked=false
+el('start').onclick=async()=>{
   el('start').disabled=true
-}
-el('agree').onchange=()=>{el('start').disabled=!el('agree').checked}
-el('start').onclick=()=>{
-  if(el('agree').checked) run('start',{consent:true,stationary:el('stationary').checked})
-  reset()
+  await run('start',{consent:true,stationary:el('stationary').checked,autoResume:el('resume').checked})
+  el('resume').checked=false
+  el('start').disabled=false
 }
 el('stop').onclick=()=>run('stop')
-el('logout').onclick=()=>{reset();run('logout')}
+el('logout').onclick=()=>{el('resume').checked=false;run('logout')}
 el('question').onclick=e=>{
   if(e.target.tagName==='BUTTON') run('reply',{answer:e.target.dataset.answer||e.target.textContent})
 }

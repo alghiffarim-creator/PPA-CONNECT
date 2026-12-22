@@ -88,7 +88,7 @@ export function RadiusShare({auth, home}) {
       return;
     }
     if (plan?.scope !== 'compound-v2' || !window.confirm(
-      'Bagikan perkiraan posisi GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Hanya musala yang dikecualikan. Lokasi di hunian, klinik dan tempat istirahat dapat terlihat saat berbagi. Penghitung diam dapat aktif di sana. Pin kembali setelah dua bacaan aman. GPS kurang akurat dapat ditampilkan sebagai estimasi yang diperhalus. Keluar pagar mengakhiri sesi. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
+      'Sesi web menggantikan sesi aplikasi dan akan berhenti saat Anda meninggalkan tab. Bagikan perkiraan posisi GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Hanya musala yang dikecualikan. Lokasi di hunian, klinik dan tempat istirahat dapat terlihat saat berbagi. Penghitung diam dapat aktif di sana. Pin kembali setelah dua bacaan aman. GPS kurang akurat dapat ditampilkan sebagai estimasi yang diperhalus. Keluar pagar mengakhiri sesi. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
     )) return;
     if (session.current || document.hidden || !info?.seconds) return;
     if (!navigator.geolocation || !window.isSecureContext) {
@@ -226,12 +226,12 @@ export function RadiusShare({auth, home}) {
   if (!home || !info?.shift) return null;
   return <section className="radius-share location-start">
     <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
-      <p>Radar V10 · Untuk berbagi saat layar terkunci, mulai dari aplikasi Android PPA Radar V10. GPS kurang akurat bisa tampil sebagai estimasi.  Cakupan seluruh kompleks di dalam pagar Mess Wara. Hanya musala yang dikecualikan. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin disembunyikan saat batas belum pasti atau jangkauan GPS menyentuh musala. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
+      <p>Radar V10 · GPS web berhenti saat tab ditinggalkan. Agar tetap aktif saat layar terkunci, mulai dari aplikasi PPA Radar V10 yang terpasang di HP. Jangan mulai lagi di browser karena sesi web akan menggantikan sesi aplikasi. GPS kurang akurat bisa tampil sebagai estimasi.  Cakupan seluruh kompleks di dalam pagar Mess Wara. Hanya musala yang dikecualikan. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin disembunyikan saat batas belum pasti atau jangkauan GPS menyentuh musala. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
       <p>Setelah 20 menit tanpa perpindahan terukur, admin dapat meminta konfirmasi selama tab aktif.</p>
       <label><input type="checkbox" checked={stationary} onChange={e=>setStationary(e.target.checked)}/> Tugas stasioner · tanpa hitungan diam</label>
       <label><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)}/> Izinkan nada konfirmasi di tab ini</label>
       <strong role="status">{message || (info.seconds > 0 && !info.plan ? 'Zona belum tersedia.' : '')}</strong>
     </div>
-    {info.seconds > 0 && info.plan?.scope === "compound-v2" && <button className="primary" onClick={start}>Mulai berbagi lokasi</button>}
+    {info.seconds > 0 && info.plan?.scope === "compound-v2" && <button className="primary" onClick={start}>Mulai di browser ini</button>}
   </section>;
 }
