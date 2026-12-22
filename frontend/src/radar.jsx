@@ -177,7 +177,7 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
     placed.push([x+dx,y]);offsets.set(p.id,dx);
   });
   return <section className="radar-map">
-    <header><strong>Mess Adaro Wara · V10</strong><div>
+    <header><strong>Mess Adaro Wara · V10.2</strong><div>
       <button disabled={zoom === 1} onClick={() => setZoom(zoom - .5)} aria-label="Perkecil">−</button>
       <button disabled={zoom === 3} onClick={() => setZoom(zoom + .5)} aria-label="Perbesar">+</button>
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
