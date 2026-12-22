@@ -130,17 +130,14 @@ def my_shift(user=Depends(current_user), db: Session = Depends(db_session)):
 
 
 @app.get(PATH)
-def availability(response: Response, shift=Depends(my_shift), user=Depends(current_user),
-                 creds=Depends(session_credentials), db=Depends(db_session)):
-    from .owntracks import status
-    extra = status(user, creds, shift, db)
+def availability(response: Response, shift=Depends(my_shift)):
     response.headers["Cache-Control"] = "private, no-store"
     if not shift:
-        return extra
+        return {}
     now = radar.site_now()
     if wara.LIVE:
         seconds = window(shift, now)
-        return {**extra, "protocol": 10, "plan": wara.PLAN if seconds else None, "shift": shift.id, "end": shift.end,
+        return {"protocol": 10, "plan": wara.PLAN if seconds else None, "shift": shift.id, "end": shift.end,
                 "seconds": seconds, "status": shift_status(shift, now)}
     config = site_projection.calibration
     zones = [asdict(z) for z in config.zones] if config and window(shift, now) else []
@@ -221,11 +218,8 @@ async def start(data: Begin, shift=Depends(my_shift), creds=Depends(session_cred
 
 @app.post(PATH + "/inside")
 async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_credentials)):
-    return apply_update(data, shift, decode_token(creds.credentials)["sid"])
-
-
-def apply_update(data, shift, session):
     seconds = check_window(data, shift)
+    session = decode_token(creds.credentials)["sid"]
     key = (shift.id, shift.user_id)
     with _lock:
         old = _active.get(key)
