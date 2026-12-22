@@ -20,18 +20,24 @@
 <button>Masuk</button>
 </form>
 <section id="session" hidden>
+<div id="android" hidden>
+<div class="shift"><span id="schedule" role="status">Memeriksa jadwal…</span><button id="reload">Perbarui</button></div>
+<button id="gpsSettings" hidden>GPS mati · Buka pengaturan lokasi</button>
+<button id="permissions" hidden>Periksa izin lokasi presisi dan notifikasi</button>
+</div>
 <div class="panel">
+<div id="activity" hidden></div>
 <strong id="message" role="status"></strong>
-<dl><dt>Status GPS</dt><dd id="gps"></dd><dt>Status Koneksi</dt><dd id="network"></dd><dt>Waktu Pembaruan Terakhir</dt><dd id="last"></dd></dl>
+<dl><dt>Status GPS</dt><dd id="gps"></dd><dt>Status Koneksi</dt><dd id="network"></dd><dt>GPS terakhir terkirim</dt><dd id="last"></dd></dl>
 </div>
 <div id="question" hidden><h2 id="reason"></h2>
 <button>Sedang bekerja</button><button>Bekerja di tempat</button><button>Perlu bantuan</button><button data-answer="Istirahat">Istirahat dan berhenti</button>
 </div>
 <div id="consent">
 <p>Selama shift, admin Wara dapat melihat foto dan posisi Anda di dalam pagar, termasuk hunian, klinik dan area istirahat. Posisi di musala atau di luar pagar tidak dikirim. GPS tetap memeriksa di HP agar pin kembali setelah dua bacaan aman. Pin hilang setelah 45 detik tanpa posisi valid.</p>
-<p>Website boleh ditutup. Biarkan aplikasi ini berjalan di latar belakang. Periksa indikator lokasi HP. Anda dapat berhenti kapan saja di sini. Setelah 20 menit tanpa perpindahan, admin dapat meminta konfirmasi.</p>
+<details><summary>GPS selama shift dan konfirmasi admin</summary><p>Website boleh ditutup. Biarkan aplikasi ini berjalan di latar belakang. Periksa indikator lokasi HP. Anda dapat berhenti kapan saja di sini. Setelah 20 menit tanpa perpindahan, admin dapat meminta konfirmasi.</p></details>
 <label><input type="checkbox" id="stationary"> Tugas stasioner tanpa hitungan diam</label>
-<label><input type="checkbox" id="resume"> Lanjut otomatis setelah istirahat jika diizinkan HP</label>
+<label><input type="checkbox" id="resume"> Lanjut otomatis pukul 13.00 WITA jika masih dalam shift dan diizinkan HP</label>
 <p>GPS berhenti pukul 12.00–13.00 WITA dan saat shift selesai. Jika aplikasi ditangguhkan, buka kembali untuk melanjutkan. Dengan menekan tombol ini Anda menyetujui berbagi selama shift ini.</p>
 <button id="start">Setuju dan Mulai Berbagi Lokasi</button>
 </div>
