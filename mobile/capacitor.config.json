@@ -1,0 +1,7 @@
+{
+  "appId": "id.ppa.radar",
+  "appName": "PPA Connect Radar",
+  "loggingBehavior": "none",
+  "android": {"webContentsDebuggingEnabled": false},
+  "webDir": "www"
+}

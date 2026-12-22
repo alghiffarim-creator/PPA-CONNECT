@@ -83,9 +83,10 @@ const sharingLabels = {
   scheduled: 'Belum mulai',
   uncertain: 'Lokasi belum pasti · Pin disembunyikan',
   waiting: 'Menunggu GPS',
-  unavailable: 'GPS tidak tersedia',
-  idle: 'Tidak sedang berbagi',
-  expired: 'Pembaruan kedaluwarsa',
+  unavailable: '🔴 Offline · GPS tidak tersedia',
+  idle: '⚫ Berbagi lokasi dihentikan',
+  expired: '🟠 Koneksi terputus',
+  offline: '🔴 Offline',
 };
 
 function SharingStatus({person, sent}) {
@@ -99,14 +100,15 @@ function SharingStatus({person, sent}) {
   const state = person.status === 'Selesai' ? 'stopped'
     : person.status === 'Terjadwal' ? 'scheduled'
     : person.status === 'Istirahat' ? 'paused'
-    : !person.radius_seconds ? 'idle'
+    : !person.radius_seconds ? (person.signal==='late' ? 'expired' : person.signal || 'idle')
     : elapsed >= person.radius_seconds || (person.position && person.position.age + elapsed >= 45) ? 'expired'
     : person.share_state === 'visible' && !person.position ? 'unavailable'
     : person.share_state || 'waiting';
   return <div className="wara-presence" data-state={state}>
     <Portrait person={person}/>
     <div><strong>{person.name}</strong>
-      <div className="wara-state">{state==='visible' && person.position ? quality(person.position)+' · ±'+person.position.accuracy+' m' : sharingLabels[state]}</div>
+      <div className="wara-state">{state==='visible' && person.position ? (person.position.accuracy>5?'🟡 Estimasi':'🟢 Live')+' · ±'+person.position.accuracy+' m' : sharingLabels[state]}</div>
+      {person.last_fix && <div>Pembaruan terakhir {wita.format(person.last_fix)} WITA</div>}
       {person.radius_seconds > elapsed && person.update_age != null &&
         <div>Update {Math.floor(person.update_age+elapsed)} detik lalu</div>}
     </div>
@@ -173,7 +175,7 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
     placed.push([x+dx,y]);offsets.set(p.id,dx);
   });
   return <section className="radar-map">
-    <header><strong>Mess Adaro Wara · V9</strong><div>
+    <header><strong>Mess Adaro Wara · V10</strong><div>
       <button disabled={zoom === 1} onClick={() => setZoom(zoom - .5)} aria-label="Perkecil">−</button>
       <button disabled={zoom === 3} onClick={() => setZoom(zoom + .5)} aria-label="Perbesar">+</button>
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>

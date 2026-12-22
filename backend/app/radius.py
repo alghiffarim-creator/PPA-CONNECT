@@ -33,6 +33,7 @@ class Presence:
     unavailable: bool = False
     stationary: bool = False
     episode: dict | None = None
+    until: float = 0
     updated: float = field(default_factory=monotonic)
 
 
@@ -44,6 +45,20 @@ _lock = Lock()
 def expire(key, deadline):
     with _lock:
         if key in _active and _active[key].deadline == deadline:
+            record = _active[key]
+            if record.until > deadline + 0.01:
+                # Only the session identity and timestamps survive a signal gap.
+                record.point = record.episode = record.first = None
+                record.first_sample = 0
+                asyncio.get_running_loop().call_later(max(0, record.until - monotonic()),
+                                                     forget, key, record)
+            else:
+                _active.pop(key)
+
+
+def forget(key, record):
+    with _lock:
+        if _active.get(key) is record:
             _active.pop(key)
 
 
@@ -75,10 +90,15 @@ def current_status(shift, now, db, sessions=None):
         return {"radius_seconds": 0}
     seconds = max(0, int(record.deadline - monotonic()))
     result = {"radius_seconds": seconds}
-    if record.point and seconds and (wara.PLAN if wara.LIVE else site_projection.calibration):
-        result["position"] = {**record.point, "age": max(0, int(time() - record.sampled / 1000))}
-    if wara.LIVE and "position" in result and record.episode:
-        ep = record.episode
+    if wara.LIVE:
+        result["last_fix"] = record.sampled or None
+        if not seconds:
+            result["signal"] = "late" if monotonic()-record.updated < 90 else "offline"
+    point = record.point
+    if point and seconds and (wara.PLAN if wara.LIVE else site_projection.calibration):
+        result["position"] = {**point, "age": max(0, int(time() - record.sampled / 1000))}
+    ep = record.episode
+    if wara.LIVE and "position" in result and ep:
         result["still"] = ep["duration"]
         if ep["duration"] >= 1200:
             result["confirmation"] = ep["id"]
@@ -101,6 +121,7 @@ def window(shift, now):
     end = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
     if now.hour < 12:
         end = min(end, now.replace(hour=12, minute=0, second=0, microsecond=0))
+    end = min(end, now.replace(hour=16, minute=50, second=0, microsecond=0))
     return (end - now).total_seconds()
 
 
@@ -116,7 +137,7 @@ def availability(response: Response, shift=Depends(my_shift)):
     now = radar.site_now()
     if wara.LIVE:
         seconds = window(shift, now)
-        return {"plan": wara.PLAN if seconds else None, "shift": shift.id, "end": shift.end,
+        return {"protocol": 10, "plan": wara.PLAN if seconds else None, "shift": shift.id, "end": shift.end,
                 "seconds": seconds, "status": shift_status(shift, now)}
     config = site_projection.calibration
     zones = [asdict(z) for z in config.zones] if config and window(shift, now) else []
@@ -179,6 +200,8 @@ async def start(data: Begin, shift=Depends(my_shift), creds=Depends(session_cred
     elif data.precise and not site_projection.calibration:
         raise HTTPException(403, "Zona kerja belum terverifikasi.")
     record = Presence(session, secrets.token_hex(16), monotonic() + delay, precise=data.precise, stationary=data.stationary)
+    if wara.LIVE:
+        record.until = record.deadline + seconds - delay
     with _lock:
         store((shift.id, shift.user_id), record, delay)
     return {"key": record.key, "seconds": seconds}
@@ -193,7 +216,8 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         old = _active.get(key)
         now = monotonic()
         if (not old or old.session != session or old.key != data.key or
-                old.deadline <= now or old.sequence >= data.sequence):
+                (old.deadline <= now and (old.until <= now or data.position is not None))
+                or old.sequence >= data.sequence):
             raise HTTPException(409, "Sesi berbagi berakhir.")
         delay = min(seconds, TTL)
         point, sampled = None, 0
@@ -201,7 +225,7 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         if wara.LIVE and old.precise and sample is None:
             # Withdrawal with no location. Discard any previous fix and restart confirmation.
             store(key, Presence(session, data.key, now + delay, data.sequence, True,
-                                sampled=old.sampled, unavailable=data.unavailable, stationary=old.stationary), delay)
+                                sampled=old.sampled, unavailable=data.unavailable, stationary=old.stationary, until=old.until), delay)
             return {"seconds": seconds, "visible": False}
         if old.precise != (sample is not None):
             raise HTTPException(403, "Mode berbagi berbeda.")
@@ -219,7 +243,7 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         if wara.LIVE and (now-first < 10 or sampled-first_sample < 10000):
             point = None
         record = Presence(session, data.key, now + delay, data.sequence, old.precise,
-                          point, sampled, first, first_sample, stationary=old.stationary)
+                          point, sampled, first, first_sample, stationary=old.stationary, until=old.until)
         prompt = None
         if wara.LIVE and point and not old.stationary and point["accuracy"] <= 5:
             ep = old.episode

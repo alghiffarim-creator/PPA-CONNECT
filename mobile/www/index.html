@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>PPA Connect · Live Radar</title>
+<link rel="stylesheet" href="app.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<header><img src="logo.png" alt="PPA"><b>PPA Connect</b><small>V10 · UJI</small></header>
+<main>
+<h1>Live Radar</h1>
+<p>Mess PPA Adaro Wara</p>
+<form id="login">
+<label>Email<input type="email" id="email" autocomplete="username" required></label>
+<label>Kata sandi<input type="password" id="password" autocomplete="current-password" required></label>
+<label>OTP jika diaktifkan<input id="otp" inputmode="numeric" autocomplete="one-time-code"></label>
+<button>Masuk</button>
+</form>
+<section id="session" hidden>
+<div class="panel">
+<strong id="message" role="status"></strong>
+<dl><dt>Status GPS</dt><dd id="gps"></dd><dt>Status Koneksi</dt><dd id="network"></dd><dt>Waktu Pembaruan Terakhir</dt><dd id="last"></dd></dl>
+</div>
+<div id="question" hidden><h2 id="reason"></h2>
+<button>Sedang bekerja</button><button>Bekerja di tempat</button><button>Perlu bantuan</button><button data-answer="Istirahat">Istirahat dan berhenti</button>
+</div>
+<div id="consent">
+<p>Selama shift, admin Wara dapat melihat foto dan posisi Anda di dalam pagar, termasuk hunian, klinik dan area istirahat. Hanya musala yang dikecualikan. Pin hilang setelah 45 detik tanpa posisi valid.</p>
+<p>GPS tetap aktif saat layar terkunci atau aplikasi ditutup selama Android mengizinkan. Hentikan lewat notifikasi atau di sini. Setelah 20 menit tanpa perpindahan, admin dapat meminta konfirmasi.</p>
+<label><input type="checkbox" id="stationary"> Tugas stasioner tanpa hitungan diam</label>
+<label><input type="checkbox" id="agree"> Saya setuju berbagi selama shift ini</label>
+<button id="start" disabled>Mulai Berbagi Lokasi</button>
+</div>
+<button id="stop" hidden>Hentikan Berbagi Lokasi</button>
+<button id="logout">Keluar</button>
+</section>
+<p role="alert" id="error"></p>
+<footer id="server"></footer>
+</main>
+</body>
+</html>

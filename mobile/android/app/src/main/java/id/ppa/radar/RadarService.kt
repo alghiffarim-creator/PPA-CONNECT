@@ -1,0 +1,268 @@
+package id.ppa.radar
+
+import android.Manifest.permission.ACCESS_FINE_LOCATION
+import android.annotation.SuppressLint
+import android.app.*
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.*
+import com.google.android.gms.location.*
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.SECONDS
+import kotlin.math.ceil
+
+fun intervalSeconds(still:Boolean,low:Boolean):Long = if(low) 35 else if(still) 30 else 12
+
+private const val CHANNEL="live-radar"
+private const val TITLE="PPA Connect — Live Radar Aktif"
+private fun now()=SystemClock.elapsedRealtime()
+fun allowed(c:Context):Boolean {
+    val manager=c.getSystemService(NotificationManager::class.java)
+    return c.checkSelfPermission(ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED &&
+        manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL)?.importance!=NotificationManager.IMPORTANCE_NONE
+}
+
+class RadarService:Service(){
+    private val main=Handler(Looper.getMainLooper())
+    private val io=Executors.newSingleThreadScheduledExecutor()
+    private val fused by lazy {LocationServices.getFusedLocationProviderClient(this)}
+    private val notifications by lazy {getSystemService(NotificationManager::class.java)}
+    private val connectivity by lazy {getSystemService(ConnectivityManager::class.java)}
+    private lateinit var api:Api
+    private lateinit var fence:Fence
+    private var shift=0
+    private var key=""
+    private var sequence=0L
+    @Volatile private var ended=false
+    @Volatile private var deadline=Long.MAX_VALUE
+    private var retry=0L
+    private var backoff=2L
+    private var reconnect=false
+    private var freshAfter=0L
+    private var interval=0L
+    private var lastSignal=0L
+    private var previous:Location?=null
+    @Volatile private var callback:LocationCallback?=null
+
+    override fun onBind(intent:Intent?)=null
+
+    private fun notification():Notification {
+        val flags=PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val stop=PendingIntent.getService(this,1,Intent(this,javaClass).setAction("stop"),flags)
+        val open=PendingIntent.getActivity(this,2,Intent(this,MainActivity::class.java),flags)
+        val body="Lokasi Anda sedang dibagikan selama jam kerja."
+        val detail=Session.prompt?.let{"Konfirmasi admin · buka aplikasi untuk menjawab"} ?: body
+        return Notification.Builder(this,CHANNEL).setContentTitle(TITLE).setContentText(detail)
+            .setSmallIcon(android.R.drawable.ic_menu_mylocation).setOngoing(true).setContentIntent(open).setDeleteIntent(stop)
+            .apply { if(Build.VERSION.SDK_INT>=31) setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE) }
+            .addAction(Notification.Action.Builder(null,"Hentikan Berbagi",stop).build()).build()
+    }
+
+    override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
+        if(intent==null || intent.action=="stop" || Session.api==null){
+            finish("Berbagi dihentikan.")
+            return START_NOT_STICKY
+        }
+        if(Session.service!=null || ended) return START_NOT_STICKY
+        try {
+            notifications.createNotificationChannel(NotificationChannel(CHANNEL,"Live Radar",NotificationManager.IMPORTANCE_DEFAULT))
+            check(allowed(this))
+            api=Session.api!!
+            Session.service=this
+            Session.last=0
+            Session.message="Memeriksa shift…"
+            startForeground(10,notification())
+            io.execute {begin(intent.getBooleanExtra("stationary",false))}
+        } catch(e:Exception){finish("Izin lokasi atau notifikasi tidak tersedia.")}
+        return START_NOT_STICKY
+    }
+
+    private fun begin(stationary:Boolean){
+        try {
+            val info=api.request(RADIUS)
+            check(info.getInt("protocol")==10 && info.getDouble("seconds")>0)
+            val plan=info.getJSONObject("plan")
+            fence=Fence(plan)
+            shift=info.getInt("shift")
+            if(ended) return
+            val sent=now()
+            val start=api.request("$RADIUS/start",JSONObject().put("shift",shift).put("precise",true)
+                .put("stationary",stationary).put("scope",plan.getString("scope"))
+                .put("version",plan.getString("version")).put("accepted_policy",plan.getString("policy")))
+            key=start.getString("key")
+            if(ended) return
+            limit(sent,start)
+            Session.network="Terhubung"
+            Session.message="Menunggu dua bacaan aman"
+            lastSignal=now()
+            subscribe(12)
+            io.scheduleWithFixedDelay({guarded{tick()}},1,1,SECONDS)
+        } catch(e:Exception){finish("Periksa login, jaringan, shift aktif dan peta V10.")}
+    }
+
+    private fun limit(sent:Long,result:JSONObject){
+        deadline=minOf(deadline,sent+(result.getDouble("seconds")*1000).toLong())
+        main.removeCallbacks(endShift)
+        main.postDelayed(endShift,maxOf(0,deadline-now()))
+    }
+    private val endShift=Runnable{finish("Shift dijeda atau selesai.")}
+    private fun active():Boolean {
+        if(ended) return false
+        if(now()>=deadline || !allowed(this) || Session.api!==api){
+            finish("Shift, izin atau sesi berakhir.")
+            return false
+        }
+        return true
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun subscribe(seconds:Long,force:Boolean=false){
+        if(!active() || (!force && interval==seconds)) return
+        interval=seconds
+        callback?.let{fused.removeLocationUpdates(it)}
+        val listener=object:LocationCallback(){
+            override fun onLocationResult(result:LocationResult){
+                val fix=result.lastLocation ?: return
+                if(!ended) io.execute {if(callback===this) guarded {sample(fix)}}
+            }
+        }
+        callback=listener
+        val req=LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY,seconds*1000)
+            .setMaxUpdateAgeMillis(0).setMinUpdateIntervalMillis(seconds*1000)
+            .setDurationMillis(maxOf(1,deadline-now())).build()
+        fused.requestLocationUpdates(req,listener,main.looper)
+            .addOnFailureListener{if(callback===listener) finish("GPS tidak tersedia. Periksa Google Play Services.")}
+    }
+
+    private fun online()=connectivity.getNetworkCapabilities(connectivity.activeNetwork)
+        ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)==true
+    private fun gps()=getSystemService(LocationManager::class.java).isProviderEnabled(LocationManager.GPS_PROVIDER)
+    private fun guarded(block:()->Unit){
+        try {
+            if(!active() || now()<retry) return
+            if(BuildConfig.ORIGIN!="https://localhost:8443" && !online()) return disconnected()
+            if(reconnect || now()-lastSignal>=44000){
+                send(null,true)
+                reconnect=false
+                freshAfter=now()
+                subscribe(12,true)
+                return
+            }
+            block()
+        } catch(e:Refused){
+            if(e.status>=500 || e.status==429) disconnected()
+            else finish("Sesi berakhir. Periksa login dan shift.")
+        } catch(e:java.io.IOException){disconnected()}
+        catch(e:Exception){finish("GPS dihentikan. Periksa izin atau konfigurasi.")}
+    }
+    private fun disconnected(){
+        previous=null
+        reconnect=true
+        Session.network="Koneksi terputus"
+        Session.message="Menunggu koneksi dan GPS baru"
+        retry=now()+backoff*1000
+        backoff=minOf(32,backoff*2)
+        prompt(null)
+    }
+    private fun tick(){
+        // Recent Android versions let a user dismiss an ongoing notification.
+        if(now()-lastSignal>5000 && notifications.activeNotifications.none{it.id==10})
+            return finish("Notifikasi ditutup.")
+        val disabled=!gps()
+        if((disabled && Session.gps!="Nonaktif") || now()-lastSignal>(interval+6)*1000){
+            Session.gps=if(disabled) "Nonaktif" else "Belum tersedia"
+            previous=null
+            send(null,true)
+        }
+    }
+    private fun sample(fix:Location){
+        val stamp=fix.elapsedRealtimeNanos/1000000
+        if(!gps() || stamp<=freshAfter || now()-stamp !in 0L..8000L ||
+            System.currentTimeMillis()-fix.time !in -1000L..8000L || !fix.hasAccuracy()) return
+        freshAfter=stamp
+        val reading=fence.check(fix.latitude,fix.longitude,fix.accuracy.toDouble())
+        if(reading.outside) return finish("Di luar pagar. Berbagi dihentikan.")
+        Session.gps="±${ceil(fix.accuracy.toDouble()).toInt()} m"
+        val still=previous?.let{it.distanceTo(fix)<5 && (!fix.hasSpeed() || fix.speed<0.6)}==true
+        previous=if(reading.position==null) null else fix
+        send(reading.position?.put("sampled",fix.time),false)
+        val low=getSystemService(PowerManager::class.java).isPowerSaveMode ||
+            getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) in 0..20
+        subscribe(intervalSeconds(still,low))
+    }
+    private fun fields()=JSONObject().put("shift",shift).put("key",key)
+    private fun send(position:JSONObject?,unavailable:Boolean){
+        if(!active()) return
+        val sent=now()
+        val data=fields().put("sequence",++sequence).put("unavailable",unavailable)
+        if(position!=null) data.put("position",position)
+        val result=try {
+            api.request("$RADIUS/inside",data)
+        } catch(e:Refused){
+            // Late packet: only a coordinate-free reset can reopen the same share.
+            // A revoked/replaced key will fail that reset and terminate the service.
+            if(e.status!=409 || position==null) throw e
+            disconnected()
+            return
+        }
+        if(!active()) return
+        limit(sent,result)
+        lastSignal=sent
+        backoff=2
+        Session.network="Terhubung"
+        if(position!=null) Session.last=position.getLong("sampled")
+        Session.message=when {
+            position==null -> "Pin disembunyikan · menunggu GPS aman"
+            result.getBoolean("visible") -> "Posisi dibagikan"
+            else -> "Menunggu bacaan kedua"
+        }
+        prompt(result.optJSONObject("prompt"))
+    }
+    private fun prompt(value:JSONObject?){
+        if(Session.prompt?.optString("id")==value?.optString("id")) return
+        Session.prompt=value
+        main.post {
+            if(!ended) runCatching {notifications.notify(10,notification())}
+                .onFailure {finish("Notifikasi tidak tersedia.")}
+        }
+    }
+    fun answer(answer:String){
+        val id=Session.prompt?.optString("id") ?: return
+        if(!ended) io.execute {
+            try {
+                if(active()){
+                    api.request("$RADIUS/reply",fields().put("episode",id).put("answer",answer))
+                    prompt(null)
+                }
+            } catch(e:Exception){Session.message="Jawaban belum terkirim"}
+            finally {if(answer=="Istirahat") finish("Istirahat")}
+        }
+    }
+    @Synchronized fun finish(reason:String){
+        if(ended) return
+        ended=true
+        main.post {
+            main.removeCallbacks(endShift)
+            callback?.let{runCatching {fused.removeLocationUpdates(it)}}
+            Session.service=null
+            Session.prompt=null
+            Session.message=reason
+            Session.network="Berbagi berhenti"
+            Session.gps="—"
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            io.execute {if(key.isNotEmpty()) runCatching{api.request("$RADIUS/stop",fields())}}
+            io.shutdown()
+        }
+    }
+    override fun onDestroy(){
+        finish("Layanan dihentikan.")
+        super.onDestroy()
+    }
+}

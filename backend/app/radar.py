@@ -25,7 +25,10 @@ RADAR_ADMIN_EMAIL_HASH = "d44b0aeb2b8d12c34bed4de06dc0270151d3ef9238957b5ea2c155
 def has_access(user):
     if user.role != "admin":
         return False
-    grants = os.getenv("PPA_TANJUNG_RADAR_ADMIN_IDS")
+    # Wara may use a dedicated allowlist. An empty list explicitly denies access.
+    grants = os.getenv("PPA_WARA_RADAR_ADMIN_IDS") if SITE == "mess-wara" else None
+    if grants is None:
+        grants = os.getenv("PPA_TANJUNG_RADAR_ADMIN_IDS")
     if grants is not None:
         return str(user.id) in {value.strip() for value in grants.split(",")}
     email = user.email.strip().lower()
