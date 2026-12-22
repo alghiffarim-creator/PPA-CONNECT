@@ -26,6 +26,12 @@ async function auth(path,opts={}) {
   const action=path.split('/').pop()
   t.calls.push({action,...JSON.parse(opts.body||'{}')})
   if(action==='inside' && t.reject) throw Object.assign(Error(),{status:409})
-  return {shift:1,plan,seconds:t.seconds,key:'a'.repeat(32)}
+  if (path.endsWith('/owntracks/start')) {
+    t.pilot.active = true
+    return {password:'fixture-only'}
+  }
+  if (path.endsWith('/owntracks/stop')) t.pilot.active = false
+  return {shift:1,plan,seconds:t.seconds,key:'a'.repeat(32),owntracks:t.pilot && {...t.pilot}}
 }
+if (location.search==='?pilot') t.pilot={assigned:true,paired:false,active:false}
 createRoot(document.body).render(<RadiusShare home userId="42" auth={auth}/>)

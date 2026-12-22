@@ -1,4 +1,5 @@
 import React, {useEffect, useRef, useState} from 'react';
+import {OwnTracks} from './OwnTracks';
 import {MapPin} from 'lucide-react';
 
 import {indoorFilter} from './waraGeometry';
@@ -339,22 +340,23 @@ export function RadiusShare({auth, home, userId}) {
 
   if (sharing || notice) return <section className="location-strip" aria-label="Berbagi lokasi Wara">
     <MapPin size={17} aria-hidden="true"/>
-    <span role="status">{sharing ? 'GPS Wara V10.2 · Web · ' : ''}{message}</span>
+    <span role="status">{sharing ? 'GPS Wara V10.3 · Web · ' : ''}{message}</span>
     {sharing && prompt && <div className="wara-question" role="alert"><strong>Admin · {prompt.reason}</strong>
       {['Sedang bekerja','Bekerja di tempat','Istirahat','Perlu bantuan'].map(a=>
         <button key={a} className="secondary" onClick={()=>reply(a)}>{a==='Istirahat'?'Istirahat dan berhenti berbagi':a}</button>)}</div>}
     {sharing ? <button className="secondary" onClick={() => stop('Berbagi dihentikan.')}>Hentikan berbagi</button>
       : <button className="secondary" onClick={() => setNotice(false)}>Tutup</button>}
   </section>;
-  if (!home || !info?.shift) return null;
+  if (!home || (!info?.shift && !info?.owntracks)) return null;
   return <section className="radius-share location-start">
-    <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
-      <p>Radar V10.2 · Berpindah tab tidak mengakhiri sesi. Browser bisa menjeda GPS. Saat tab ini aktif kembali, GPS tersambung otomatis jika sesi masih berlaku. Agar tetap aktif saat layar terkunci, mulai dari aplikasi PPA Radar V10 yang terpasang di HP. Jangan mulai lagi di browser karena sesi web akan menggantikan sesi aplikasi. GPS kurang akurat bisa tampil sebagai estimasi.  Cakupan seluruh kompleks di dalam pagar Mess Wara. Hanya musala yang dikecualikan. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin disembunyikan saat batas belum pasti atau jangkauan GPS menyentuh musala. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat jeda atau akhir shift. Jika tab ditutup sepenuhnya, mulai lagi dari Beranda.</p>
+    {info.owntracks && <OwnTracks info={info} auth={auth} stationary={stationary} refresh={()=>refreshNow.current?.()}/>}
+    {info.shift && !info.owntracks?.active && <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
+      <p>Radar V10.3 · Berpindah tab tidak mengakhiri sesi. Browser bisa menjeda GPS. Saat tab ini aktif kembali, GPS tersambung otomatis jika sesi masih berlaku. Agar tetap aktif saat layar terkunci, mulai dari aplikasi PPA Radar V10 yang terpasang di HP. Jangan mulai lagi di browser karena sesi web akan menggantikan sesi aplikasi. GPS kurang akurat bisa tampil sebagai estimasi.  Cakupan seluruh kompleks di dalam pagar Mess Wara. Hanya musala yang dikecualikan. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin disembunyikan saat batas belum pasti atau jangkauan GPS menyentuh musala. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat jeda atau akhir shift. Jika tab ditutup sepenuhnya, mulai lagi dari Beranda.</p>
       <p>Setelah 20 menit tanpa perpindahan terukur, admin dapat meminta konfirmasi selama tab aktif.</p>
       <label><input type="checkbox" checked={stationary} onChange={e=>setStationary(e.target.checked)}/> Tugas stasioner · tanpa hitungan diam</label>
       <label><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)}/> Izinkan nada konfirmasi di tab ini</label>
       <strong role="status">{message || (info.seconds > 0 && !info.plan ? 'Zona belum tersedia.' : '')}</strong>
-    </div>
-    {info.seconds > 0 && info.plan?.scope === "compound-v2" && <button className="primary" onClick={() => start()}>Mulai di browser ini</button>}
+    </div>}
+    {!info.owntracks?.active && info.seconds > 0 && info.plan?.scope === "compound-v2" && <button className="primary" onClick={() => start()}>Mulai di browser ini</button>}
   </section>;
 }

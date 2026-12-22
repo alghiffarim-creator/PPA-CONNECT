@@ -92,7 +92,7 @@ class GuardMiddleware:
                 return await JSONResponse({'detail': 'Permintaan lintas situs ditolak'}, 403)(scope, receive, send)
             limit = MAX_REQUEST if path in ('/api/messages/attachment', '/api/company/files', '/api/workspace/moments', '/api/workspace/news-with-photo') else 2 * 1024 * 1024
             if path == '/api/sealed/send': limit = 16 * 1024 * 1024
-            if path == '/api/auth/login': limit = 8192
+            if path in ('/api/auth/login', '/api/owntracks'): limit = 8192
             try:
                 if int(headers.get('content-length', '0')) > limit:
                     return await JSONResponse({'detail': 'Permintaan terlalu besar'}, 413)(scope, receive, send)

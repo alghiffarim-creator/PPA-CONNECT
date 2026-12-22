@@ -1372,6 +1372,7 @@ from . import calls
 from . import productivity
 from . import radar
 from . import radius
+from . import owntracks
 from . import sealed
 
 # Same-origin production SPA (no dev server, no source files, API/WS registered first).
