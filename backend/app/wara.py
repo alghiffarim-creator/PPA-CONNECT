@@ -47,6 +47,7 @@ def configure():
     data["controls"].append([523.5, 232.6, 9.41830095, 77.95376002])
     data["triangles"] = [[0,1,5],[1,3,5],[3,4,5],[4,0,5],[3,2,4],[2,0,4]]
     data["calibration"] = "K6"
+    data["seamBounds"] = "directional-v9"
     data["fits"] = [triangle_fit(data["controls"], t) for t in data["triangles"]]
     # Smallest singular value, rounded down for disks spanning multiple fits.
     def floor_scale(fit):
@@ -123,6 +124,28 @@ def project_fix(north, east):
     return x, y, "global"
 
 
+def seam_inside(x, y, north, east, r):
+    """Bound the inverse displacement along each fence segment's separating axis.
+    On the convex K1-K4 hull, an inverse segment is piecewise affine. Its
+    displacement is bounded by the largest support of the crossed triangles.
+    The global check still covers the whole disk, including outside the hull.
+    """
+    fits = [f for f in PLAN["fits"] if ring_relation(north,east,f["triangle"],r) >= 0]
+    ring = PLAN["fence"]
+    if not fits or ring_relation(x,y,ring,0) != 1:
+        return False
+    for (a,b),(c,d) in zip(ring,ring[1:]+ring[:1]):
+        u,v = c-a,d-b
+        t = max(0,min(1,((x-a)*u+(y-b)*v)/(u*u+v*v or 1)))
+        dx,dy = a+t*u-x,b+t*v-y
+        for fit in fits:
+            (i,j),(k,l),_ = fit["matrixXY1_to_NE_m"]
+            det = i*l-j*k
+            if det <= 0 or r*math.hypot(l*dx-j*dy,i*dy-k*dx)/det + 1e-6 >= dx*dx+dy*dy:
+                return False
+    return True
+
+
 def approved_point(east, north, accuracy):
     if not PLAN or not (math.isfinite(accuracy) and 0 < accuracy and abs(east)<500 and abs(north)<500):
         return None
@@ -148,7 +171,8 @@ def approved_point(east, north, accuracy):
     elif model == "local":
         # An enclosing disk is conservative even across adjacent triangles.
         radius_pt = r / PLAN["minScale"]
-        if ring_relation(x, y, PLAN["fence"], radius_pt) != 1:
+        if (ring_relation(x, y, PLAN["fence"], radius_pt) != 1 and
+                not (PLAN.get("seamBounds") == "directional-v9" and seam_inside(x,y,north,east,r))):
             return None
         if any(ring_relation(x, y, z, radius_pt) != -1 for z in PLAN["privateAreas"]):
             return None

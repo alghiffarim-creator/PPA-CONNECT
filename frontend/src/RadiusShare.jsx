@@ -1,7 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {MapPin} from 'lucide-react';
 
-import {locateWara} from './waraGeometry';
+import {indoorFilter} from './waraGeometry';
 
 const endpoint = '/api/field/me/radius';
 
@@ -88,7 +88,7 @@ export function RadiusShare({auth, home}) {
       return;
     }
     if (plan?.scope !== 'compound-v2' || !window.confirm(
-      'Bagikan perkiraan posisi GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Hanya musala yang dikecualikan. Lokasi di hunian, klinik dan tempat istirahat dapat terlihat saat berbagi. Penghitung diam dapat aktif di sana. Berbagi dilanjutkan otomatis setelah dua bacaan aman. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
+      'Bagikan perkiraan posisi GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Hanya musala yang dikecualikan. Lokasi di hunian, klinik dan tempat istirahat dapat terlihat saat berbagi. Penghitung diam dapat aktif di sana. Pin kembali setelah dua bacaan aman. GPS kurang akurat dapat ditampilkan sebagai estimasi yang diperhalus. Keluar pagar mengakhiri sesi. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Sesi berakhir saat tab disembunyikan atau ditutup.'
     )) return;
     if (session.current || document.hidden || !info?.seconds) return;
     if (!navigator.geolocation || !window.isSecureContext) {
@@ -96,6 +96,7 @@ export function RadiusShare({auth, home}) {
       return;
     }
     const shift = info.shift;
+    const filter = indoorFilter(plan);
     const run = {shift, version: plan.version, sequence: 0, last: -Infinity, send: (action, fields) =>
       auth(endpoint + '/' + action, {method: 'POST', keepalive: action === 'stop',
         body: JSON.stringify({shift, ...fields})})};
@@ -126,22 +127,24 @@ export function RadiusShare({auth, home}) {
       if (document.hidden || now >= run.deadline) return stop('Berbagi dijeda.');
       const fresh = position && Number.isFinite(position.timestamp) &&
         Date.now()-position.timestamp <= 10000 && position.timestamp <= Date.now()+1000;
-      const reading = fresh ? locateWara(position.coords,plan) : {status:'weak'};
+      const reading = filter(fresh ? position.coords : null, fresh ? position.timestamp : Date.now());
+      if (reading.status === 'duplicate') return;
       if (reading.status === 'outside') return stop('Di luar pagar Mess Wara. Berbagi dihentikan.');
       const valid = reading.status === 'inside';
-      const accuracy = position?.coords?.accuracy;
+      const accuracy = reading.position?.accuracy ?? position?.coords?.accuracy;
       const quality = Number.isFinite(accuracy) && accuracy>0 ? '±'+Math.ceil(accuracy)+' m' : 'belum stabil';
       if (!valid) {
         setPrompt(null);
         const reason = reading.status === 'weak' ? 'Menunggu GPS lebih akurat'
-          : reading.status === 'edge' ? 'Terlalu dekat batas pagar'
+          : reading.status === 'edge' ? 'GPS belum bisa memastikan posisi di dalam pagar'
           : 'Jangkauan GPS menyentuh musala';
         setMessage(reason+' · GPS '+quality+' · margin lokal '+plan.localMargin+' m, global '+plan.margin+'–'+plan.maxMargin+' m. Pin disembunyikan. Mencoba lagi otomatis.');
       }
       // An unsafe reading supersedes even an in-flight update. The server enforces sequence order.
-      if (valid && (run.pending || (!run.masked && now-run.last < 10500))) return;
+      if (valid && (run.pending || (!run.masked && now-run.last < (run.visible ? 4000 : 10500)))) return;
       if (!valid && run.masked && now-run.last < 10500) return;
       run.masked = !valid;
+      if (!valid) run.visible = false;
       run.last = now;
       const sequence = ++run.sequence;
       run.pending = true;
@@ -151,6 +154,7 @@ export function RadiusShare({auth, home}) {
         else if (!fresh) fields.unavailable = true;
         const result = await run.send('inside',fields);
         if (session.current !== run || sequence !== run.sequence) return;
+        run.visible = valid && result.visible;
         limit(result.seconds,now);
         watchdog();
         setPrompt(result.prompt?.id === run.answered ? null : result.prompt);
@@ -169,7 +173,7 @@ export function RadiusShare({auth, home}) {
           }
           tone.start();tone.stop(t+2);
         }
-        if (valid) setMessage(result.visible ? (accuracy>5?'Foto tampil sebagai perkiraan · Hitungan diam nonaktif · GPS ':'Berbagi aktif · Mess Wara · GPS ')+quality
+        if (valid) setMessage(result.visible ? (accuracy>5?'Foto tampil sebagai estimasi · Hitungan diam nonaktif · GPS ':'Berbagi aktif · Mess Wara · GPS ')+quality
           : 'Bacaan pertama diterima. Tunggu konfirmasi GPS berikutnya.');
       } catch {if (sequence === run.sequence) fail();}
       finally {if (sequence === run.sequence) run.pending = false;}
@@ -178,6 +182,7 @@ export function RadiusShare({auth, home}) {
       if (session.current !== run) return;
       if (document.hidden || performance.now() >= run.deadline) return stop('Berbagi dijeda.');
       if (run.watch != null) navigator.geolocation.clearWatch(run.watch);
+      if (run.last !== -Infinity && performance.now()-run.last > 21000 && !run.pending) sample(null);
       run.watch = navigator.geolocation.watchPosition(sample, error => {
         if (session.current !== run) return;
         if (error.code === 1) stop('Izin lokasi ditolak atau dicabut.');
@@ -211,7 +216,7 @@ export function RadiusShare({auth, home}) {
 
   if (sharing || notice) return <section className="location-strip" aria-label="Berbagi lokasi Wara">
     <MapPin size={17} aria-hidden="true"/>
-    <span role="status">{sharing ? 'GPS Wara K6 · ' : ''}{message}</span>
+    <span role="status">{sharing ? 'GPS Wara V9 · ' : ''}{message}</span>
     {sharing && prompt && <div className="wara-question" role="alert"><strong>Admin · {prompt.reason}</strong>
       {['Sedang bekerja','Bekerja di tempat','Istirahat','Perlu bantuan'].map(a=>
         <button key={a} className="secondary" onClick={()=>reply(a)}>{a==='Istirahat'?'Istirahat dan berhenti berbagi':a}</button>)}</div>}
@@ -221,7 +226,7 @@ export function RadiusShare({auth, home}) {
   if (!home || !info?.shift) return null;
   return <section className="radius-share location-start">
     <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
-      <p>Radar K6 · Cakupan seluruh kompleks di dalam pagar Mess Wara. Hanya musala yang dikecualikan. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin hilang bila jangkauan GPS menyentuh pagar atau musala. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
+      <p>Radar V9 · GPS kurang akurat bisa tampil sebagai estimasi.  Cakupan seluruh kompleks di dalam pagar Mess Wara. Hanya musala yang dikecualikan. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin disembunyikan saat batas belum pasti atau jangkauan GPS menyentuh musala. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat tab disembunyikan, ditutup, atau shift dijeda.</p>
       <p>Setelah 20 menit tanpa perpindahan terukur, admin dapat meminta konfirmasi selama tab aktif.</p>
       <label><input type="checkbox" checked={stationary} onChange={e=>setStationary(e.target.checked)}/> Tugas stasioner · tanpa hitungan diam</label>
       <label><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)}/> Izinkan nada konfirmasi di tab ini</label>

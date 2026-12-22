@@ -66,4 +66,29 @@ test('full compound, uncertainty, privacy and no outgoing coordinates on rejecti
     assert.equal(result.status,status,JSON.stringify([x,y,accuracy]));
     assert.equal(!!result.position,status==='inside');
   }
+
+  const {indoorFilter}=await import('../src/waraGeometry.js');
+  const config={...live,seamBounds:'directional-v9'};
+  const at=(north,east,accuracy)=>({latitude:north/m,longitude:east/n,accuracy});
+  const f=at(-16.088,90.044,25), hall=at(51.7198,-71.175,20);
+  for(const fix of [f,hall]) {
+    assert.equal(locateWara(fix,live).status,'edge');
+    assert.equal(locateWara(fix,config).status,'inside');
+    assert.equal(locateWara({...fix,accuracy:40},config).status,'edge');
+  }
+  const filter=indoorFilter(config), out=at(220,210,4);
+  assert.equal(filter(f,0).status,'inside');
+  const smoothed=filter(at(-14,90,12),12000).position;
+  assert.ok(smoothed.north < -14 && smoothed.accuracy>12);
+  assert.ok(Math.abs(smoothed.north-(-14*.8-16.088*.2))<1e-6);
+  assert.equal(filter(out,24000).status,'outside');
+  assert.equal(filter(out,24000).status,'duplicate');
+  assert.equal(filter(null,30000).status,'weak');
+  assert.equal(filter(hall,36000).status,'inside');
+  const fixAt=(xy,accuracy)=>at(...local(xy,projection),accuracy);
+  assert.equal(filter(fixAt([328,185],10),40000).status,'private');
+  assert.equal(filter(fixAt([660,691],12),44000).status,'inside');
+  assert.equal(filter(fixAt([660,691],13),48000).status,'edge');
+  assert.equal(filter(fixAt([406,694],10),52000).position,undefined);
+  assert.deepEqual(filter(f,56000),locateWara(f,config));
 });

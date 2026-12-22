@@ -63,7 +63,7 @@ function Portrait({person}) {
 }
 
 function quality(position) {
-  return position.accuracy > 15 ? 'Perkiraan luas' : position.accuracy > 5 ? 'Perkiraan' : 'GPS baik';
+  return position.accuracy > 15 ? 'Estimasi luas' : position.accuracy > 5 ? 'Estimasi' : 'GPS baik';
 }
 
 function Marker({person, selected, select, offset}) {
@@ -173,16 +173,16 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
     placed.push([x+dx,y]);offsets.set(p.id,dx);
   });
   return <section className="radar-map">
-    <header><strong>Mess Adaro Wara</strong><div>
+    <header><strong>Mess Adaro Wara · V9</strong><div>
       <button disabled={zoom === 1} onClick={() => setZoom(zoom - .5)} aria-label="Perkecil">−</button>
       <button disabled={zoom === 3} onClick={() => setZoom(zoom + .5)} aria-label="Perbesar">+</button>
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
     </div></header>
     <details className="radius-roster"><summary>{active.length} berbagi · {visible.length} pin terlihat · Musala privat · Info GPS</summary>
 
-      <p>{enabled ? 'Kuning untuk perkiraan di atas ±5 m dan oranye di atas ±15 m. Garis menunjukkan jangkauan GPS beserta margin denah. Pin disembunyikan bila jangkauan menyentuh pagar atau musala.' : 'Konfigurasi zona belum tersedia.'}</p>
+      <p>{enabled ? 'Ungu untuk estimasi di atas ±5 m dan oranye di atas ±15 m. Garis menunjukkan jangkauan GPS beserta margin denah. Pin disembunyikan bila jangkauan menyentuh pagar atau musala.' : 'Konfigurasi zona belum tersedia.'}</p>
       <div className="wara-legend" aria-label="Status berbagi">
-        <span>GPS baik</span><span>Perkiraan</span><span className="wide-key">Perkiraan luas</span>
+        <span>GPS baik</span><span>Estimasi</span><span className="wide-key">Estimasi luas</span>
         
       </div>
       {enabled && plan.checkErrorsM && <details><summary>Margin lokal {plan.localMargin} m · Global {plan.margin}–{plan.maxMargin} m</summary>
@@ -202,7 +202,7 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
             <circle className={scan?'live-wave':''} cx={cx} cy={cy} r="20" fill="none" stroke="#0d9488" strokeWidth="2"/>
             <polygon points={plan.fence.join(' ')} fill="#16b981" fillOpacity=".035" stroke="#007354" strokeWidth="2" strokeDasharray="6 3"/>
             {visible.filter(p=>p.id===selected || p.position.accuracy>5).map(p=>{
-              const tone=p.position.accuracy>15?'#cd540b':p.position.accuracy>5?'#aa7400':'#0369a1';
+              const tone=p.position.accuracy>15?'#cd540b':p.position.accuracy>5?'#7537a3':'#0369a1';
               return <polygon key={p.id} data-gps-range="" points={rangePoints(p.position,plan)}
                 fill={tone} fillOpacity={p.id===selected ? .19 : .09} stroke={tone} strokeDasharray={p.id===selected?'none':'6 4'} strokeWidth="2"/>;
             })}
@@ -217,8 +217,8 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
       {person ? <div className="map-detail">
         <strong>{person.name} · {quality(estimate)} · {person.position.zone}</strong>
         <span>{person.assignment} · {person.start}–{person.end} WITA</span>
-        <span>Akurasi HP ±{person.position.accuracy} m · Margin peta {estimate.margin} m · Radius perkiraan {Math.ceil(estimate.radius)} m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
-        {estimate.accuracy>5 && <span>Lokasi perkiraan · Penghitung diam nonaktif</span>}
+        <span>Ketidakpastian lokasi ±{person.position.accuracy} m · Margin peta {estimate.margin} m · Radius perkiraan {Math.ceil(estimate.radius)} m · {Math.floor(person.position.age + elapsed)} detik lalu</span>
+        {estimate.accuracy>5 && <span>Estimasi GPS · Penghitung diam nonaktif</span>}
         {person.confirmation && <div className="wara-check"><strong>{person.response || 'Perlu konfirmasi'} · {Math.floor(person.still/60)} menit tanpa perpindahan terukur</strong>
           {!person.response && <><select aria-label="Alasan" value={reason} onChange={e=>choose(e.target.value)}><option>Konfirmasi tugas</option><option>Pemeriksaan kondisi</option></select>
           <button disabled={pending} onClick={()=>confirmTask(person)}>Deringkan HP</button></>}

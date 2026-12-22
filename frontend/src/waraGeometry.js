@@ -92,6 +92,24 @@ export function projectFix(north,east,plan) {
   return {xy:fromLocal([north,east],plan.projection),model:'global'};
 }
 
+// Same convex-hull directional bound as the server. Keep the full global
+// fence check and the conservative prayer-area checks in both projections.
+function seamInside(xy, ne, radius, plan) {
+  const fits=plan.fits.filter(f=>relation(ne,f.triangle,radius)!=='outside');
+  if(!fits.length || relation(xy,plan.fence,0)!=='inside') return false;
+  return plan.fence.every(([a,b],index)=>{
+    const [c,d]=plan.fence[(index+1)%plan.fence.length];
+    const u=c-a,v=d-b,[x,y]=xy;
+    const t=Math.max(0,Math.min(1,((x-a)*u+(y-b)*v)/(u*u+v*v||1)));
+    const dx=a+t*u-x,dy=b+t*v-y;
+    return fits.every(f=>{
+      const [[i,j],[k,l]]=f.matrixXY1_to_NE_m;
+      const det=i*l-j*k;
+      return det>0 && radius*Math.hypot(l*dx-j*dy,i*dy-k*dx)/det+1e-6 < dx*dx+dy*dy;
+    });
+  });
+}
+
 export function locateWara({latitude,longitude,accuracy},plan) {
   if (!plan || plan.scope !== 'compound-v2' || ![latitude,longitude,accuracy].every(Number.isFinite)
       || accuracy <= 0) return {status:'weak'};
@@ -121,11 +139,41 @@ export function locateWara({latitude,longitude,accuracy},plan) {
     if(plan.privateAreas.some(r=>test(r)!=='outside')) return {status:'private'};
   } else if (model==='local') {
     const disk=radius/plan.minScale;
-    if (relation(xy,plan.fence,disk)!=='inside') return {status:'edge'};
+    if (relation(xy,plan.fence,disk)!=='inside' &&
+        !(plan.seamBounds==='directional-v9' && seamInside(xy,[north,east],radius,plan)))
+      return {status:'edge'};
     if (plan.privateAreas.some(r=>relation(xy,r,disk)!=='outside')) return {status:'private'};
   }
   if (plan.privateAreas.some(r=>relation([north,east],r.map(project),radius)!=='outside')) {
     return {status:'private'};
   }
   return {status:'inside',position:{east,north,accuracy}};
+}
+
+// Per voluntary session only. Never turn a rejected reading into a coordinate.
+export function indoorFilter(plan) {
+  let previous=null, lastFix=-Infinity;
+  return (coords, stamp) => {
+    if (coords && stamp<=lastFix) return {status:'duplicate'};
+    if (coords) lastFix=stamp;
+    const raw=coords ? locateWara(coords,plan) : {status:'weak'};
+    if (raw.status!=='inside') {
+      previous=null;
+      return raw;
+    }
+    const before=previous;
+    previous={...raw.position,stamp};
+    if (!before || stamp-before.stamp>12500 || coords.accuracy<=5) return raw;
+    const {north,east,accuracy}=raw.position;
+    const dn=before.north-north,de=before.east-east;
+    const jump=Math.hypot(dn,de);
+    if (jump<0.2 || jump>=12) return raw;
+    const weight=0.2;
+    const [lat,lon]=plan.projection.referenceLatLon;
+    const [m,n]=plan.projection.metresPerDegreeLatLon;
+    // Expand uncertainty to cover the shift. Never claim improved GPS precision.
+    const smooth=locateWara({latitude:lat+(north+weight*dn)/m,
+      longitude:lon+(east+weight*de)/n,accuracy:accuracy+weight*jump},plan);
+    return smooth.status==='inside'?smooth:raw;
+  };
 }

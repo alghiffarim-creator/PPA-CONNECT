@@ -91,12 +91,24 @@ class Compound(unittest.TestCase):
                 fix=wara.approved_point(*wara.local(xy)[::-1],5)
                 self.assertEqual(fix["model"],model)
                 self.assertEqual(fix["margin"],3 if model=="local" else round(wara.margin_at(*wara.local(xy)),1))
+            for n,e,accuracy in [(-16.088,90.044,25),(51.7198,-71.175,20)]:
+                self.assertIsNotNone(wara.approved_point(e,n,accuracy))
+                self.assertIsNone(wara.approved_point(e,n,40))
             self.assertEqual(plan["margin"],11)
             self.assertEqual(wara.margin_at(*wara.local((345,425))),16)
             self.assertEqual(wara.margin_at(*wara.local((393.12,681.44))),11)
             self.assertIsNone(wara.approved_point(*wara.local((660,345))[::-1],40))
-            for pt in [(328,185),(660,691)]:
-                self.assertIsNone(wara.approved_point(*wara.local(pt)[::-1],12))
+            self.assertIsNone(wara.approved_point(*wara.local((328,185))[::-1],12))
+            # Local seam in internal parking. Verify the mapped disk at 12 m.
+            import math
+            n,e=wara.local((660,691))
+            self.assertIsNotNone(wara.approved_point(e,n,12))
+            self.assertIsNone(wara.approved_point(e,n,13))
+            r=math.hypot(12,plan["localMargin"])
+            for degree in range(360):
+                t=math.radians(degree)
+                x,y,_=wara.project_fix(n+r*math.cos(t),e+r*math.sin(t))
+                self.assertEqual(wara.ring_relation(x,y,plan["fence"],0),1)
             for pt,acc in [((660,370),20),((420,645),10),((660,691),5)]:
                 self.assertIsNotNone(wara.approved_point(*wara.local(pt)[::-1],acc))
             self.assertEqual(c.get(path+"simulation-v12",headers=admin).status_code,404)

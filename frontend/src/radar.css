@@ -113,7 +113,7 @@
 .wara12 .radius-roster summary{padding:7px 0}
 .wara12 .radar-viewport{padding:48px 0 10px;max-height:calc(65dvh + 60px);background-color:#e5f5f1;background-image:radial-gradient(#c1ded8 .8px,transparent .8px);background-size:14px 14px}
 .wara12 .map-person{--pin:#008867;isolation:isolate}
-.wara12 .map-person[data-estimate=true]{--pin:#b87800}
+.wara12 .map-person[data-estimate=true]{--pin:#7537a3}
 .wara12 .map-person[data-check=alert]{--pin:#c62441}
 .wara12 .map-person,.wara12 .map-person::after{background:var(--pin)}
 .wara12 .map-person::before{border-color:var(--pin)}
@@ -144,6 +144,7 @@
 
 .wara12 .map-person[data-wide=true]{--pin:#cf550f}
 .wara12 .map-person[data-estimate=true] b{background:var(--pin);max-width:164px}
-.wara12 .map-person[data-estimate=true]:not([data-wide=true]) b{background:#795200}
+.wara12 .map-person[data-estimate=true]:not([data-wide=true]) b{background:#64318a}
 .wara12 .map-person[data-wide=true] b{background:#a43b00}
+.wara12 .wara-legend span:nth-child(2):before{background:#7537a3}
 .wara12 .wara-legend span.wide-key:before{background:#cf550f}
