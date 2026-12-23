@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run from the repository root. Requires Android SDK build-tools and ClamAV on PATH.
 set -euo pipefail
-apk=backend/app/downloads/PPA-Radar-V10.5-Android.apk
+apk=backend/app/downloads/PPA-Radar-V10.5.1-Android.apk
 signer=18085891a733531a26278a825130e18386e022803a36d59ebc1184fd495c0904
 sum=$(sha256sum "$apk" | cut -d' ' -f1)
 grep -Fq "RADAR_APK_SHA256 = \"$sum\"" backend/app/main.py
@@ -12,7 +12,7 @@ echo "$cert"
 grep -Fxq 'Number of signers: 1' <<<"$cert"
 grep -Fxq "Signer #1 certificate SHA-256 digest: $signer" <<<"$cert"
 info=$(aapt dump badging "$apk")
-grep -F "package: name='id.ppa.radar.production' versionCode='4' versionName='10.5'" <<<"$info"
+grep -F "package: name='id.ppa.radar.production' versionCode='5' versionName='10.5.1'" <<<"$info"
 if grep -q 'application-debuggable' <<<"$info"; then exit 1; fi
 args=()
 if [[ -n "${CLAM_DB:-}" ]]; then args+=("--database=$CLAM_DB"); fi

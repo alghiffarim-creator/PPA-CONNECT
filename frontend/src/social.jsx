@@ -35,11 +35,11 @@ export function HomePage({auth,user,employeeGroups,totalUnread,open,motionEnable
     <div><strong>PPA Radar untuk Android</strong><small>Android 8 ke atas · Google Play Services · 3,6 MB</small>
       <details className="apk-integrity"><summary>Periksa SHA-256</summary>
         <small>Cocokkan dengan SHA-256 file unduhan sebelum instalasi. Jika berbeda, jangan instal dan hubungi admin.</small>
-        <code>79f7eace2b08bc4189c7dcae3ea9fe8c25831080cd61c2f8073a1030367dcf25</code>
+        <code>9ca8ff9a34cdb04e3825d7938b05c38ed1279b7dae5d6c2c0f374c2ff72fe7b7</code>
       </details>
     </div>
-    <a href="/api/downloads/PPA-Radar-V10.5-Android.apk" download="PPA-Radar-V10.5-Android.apk">
-      <Download size={17} aria-hidden="true"/> Unduh APK Android V10.5
+    <a href="/api/downloads/PPA-Radar-V10.5.1-Android.apk" download="PPA-Radar-V10.5.1-Android.apk">
+      <Download size={17} aria-hidden="true"/> Unduh APK Android V10.5.1
     </a>
   </section>
   <div className="home-stats">
