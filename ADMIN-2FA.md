@@ -11,7 +11,7 @@ Pembaruan ini berlaku untuk peran `admin` dan `department_admin`. Staf tetap bis
 
 ## Masuk melalui web
 
-1. Masukkan email dan sandi. Bila diminta, daftarkan kunci di Authenticator sebagai kunci berbasis waktu dalam 10 menit. Jangan membagikan atau memotret kunci.
+1. Masukkan email dan sandi. Di Google Authenticator, tekan + lalu pilih Pindai kode QR. Jika menggunakan satu HP, buka opsi kunci manual dan pilih jenis berbasis waktu. Selesaikan dalam 10 menit. Jangan membagikan atau memotret QR maupun kunci.
 2. Masukkan kode enam digit. Simpan delapan kode pemulihan di tempat aman terpisah dari perangkat utama. Kode ini hanya ditampilkan sekali.
 3. Masuk kembali dengan sandi dan kode Authenticator berikutnya. Kode pendaftaran tidak dapat digunakan ulang.
 4. Jika perangkat hilang, masukkan satu kode pemulihan di kolom kode saat masuk. Daftarkan perangkat pengganti. Faktor lama, sesi lama, langganan push lama, dan semua kode pemulihan lama dicabut ketika verifikasi perangkat baru berhasil. Sampai verifikasi selesai faktor lama masih berlaku. Jika perangkat dicuri, segera cabut sesi terdampak melalui admin lain.

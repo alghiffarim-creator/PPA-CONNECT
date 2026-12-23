@@ -1,3 +1,4 @@
+import {AuthenticatorSetup} from './AuthenticatorSetup.jsx';
 import {ChatSecurity} from './SealedChat';
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
@@ -249,11 +250,10 @@ function App(){
        <button className="primary" onClick={()=>{resetEnrollment();setNeedOTP(true)}}>Sudah saya simpan, lanjut masuk</button>
      </> : <>
        <h2>Hubungkan Authenticator</h2>
-       <p>Tambahkan akun {login.email} secara manual dengan kunci berbasis waktu ini. Selesaikan dalam 10 menit. Jangan bagikan kunci.</p>
-       <code>{enrollment.secret}</code>
+       <AuthenticatorSetup account={login.email} secret={enrollment.secret}/>
        <form onSubmit={doLogin}>
          <label>Kode dari Authenticator baru
-           <div className="login-field"><Shield size={18}/><input autoFocus required inputMode="numeric" pattern="[0-9]{6}" maxLength={6}
+           <div className="login-field"><Shield size={18}/><input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6}
              autoComplete="one-time-code" value={login.enrollment_otp||''} onChange={e=>setLogin({...login,enrollment_otp:e.target.value})}/></div>
          </label>
          <button className="primary" disabled={busy}>Verifikasi dan aktifkan</button>
