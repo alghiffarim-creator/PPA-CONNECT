@@ -6,7 +6,7 @@ const {chromium}=require('playwright'), assert=require('node:assert/strict')
  for(let id=1;id<=4;id++){
  const p=await b.newPage({serviceWorkers:'block'});pp[id]=p
  p.on('pageerror',err=>console.error(err.name))
- const token=await fetch('http://127.0.0.1:3812/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:id===1?'admin@ppa.local':'user'+id+'@ppa.local',password:id===1?'TestOnlyAdmin123!':'TestOnlyStaff123!'})}).then(r=>r.json())
+ const token=await fetch('http://127.0.0.1:3812/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({otp:id===1?require('./fixture-otp.cjs')():'',email:id===1?'admin@ppa.local':'user'+id+'@ppa.local',password:id===1?'TestOnlyAdmin123!':'TestOnlyStaff123!'})}).then(r=>r.json())
  await p.route('**/test-token-*',r=>r.fulfill({json:token}))
  await p.goto('http://127.0.0.1:3812/test/tests/probe.html')
  await p.evaluate(async id=>{

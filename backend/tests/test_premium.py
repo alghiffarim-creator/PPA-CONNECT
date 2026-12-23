@@ -3,7 +3,7 @@ import unittest, sqlite3, tempfile
 from contextlib import closing
 from pathlib import Path
 from test_messaging import app
-from fastapi.testclient import TestClient
+from fixture_client import TestClient
 
 class PremiumTest(unittest.TestCase):
     def test_message_profile_sessions(self):
@@ -63,7 +63,7 @@ class PremiumTest(unittest.TestCase):
             self.assertEqual(c.get('/api/admin/backup',headers=ah).status_code,410)
             from app.enterprise import decrypt_backup, BACKUP_MAGIC
             phrase='TestOnlyBackupPhrase42!'
-            r=c.post('/api/admin/backup',headers=ah,json={'password':'TestOnlyAdmin123!','passphrase':phrase});self.assertEqual(r.status_code,200,r.text[:100]);self.assertTrue(r.content.startswith(BACKUP_MAGIC))
+            r=c.post('/api/admin/backup',headers=ah,json={'password':'TestOnlyAdmin123!','otp':c.backup_code,'passphrase':phrase});self.assertEqual(r.status_code,200,r.text[:100]);self.assertTrue(r.content.startswith(BACKUP_MAGIC))
             with tempfile.TemporaryDirectory() as t:
                 f=Path(t)/'snapshot.db';f.write_bytes(decrypt_backup(r.content,phrase))
                 with closing(sqlite3.connect(f)) as db:self.assertEqual(db.execute('PRAGMA integrity_check').fetchone()[0],'ok')

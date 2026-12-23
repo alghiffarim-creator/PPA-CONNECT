@@ -4,7 +4,7 @@ PostgreSQL DDL compilation is not a live database test.
 import base64, io, os, tempfile, time, unittest, uuid
 from unittest.mock import patch
 from pathlib import Path
-from fastapi.testclient import TestClient
+from fixture_client import TestClient
 from sqlalchemy import create_mock_engine
 from sqlalchemy.schema import CreateTable
 from sqlalchemy.dialects import postgresql

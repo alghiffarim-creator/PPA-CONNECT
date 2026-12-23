@@ -97,6 +97,7 @@ function App(){
  async function testSound(){try{await unlockSound();soundEnabled.current=true;setSound(true);localStorage.setItem('ppa_sound','on');chime();setNotice('Nada notifikasi sedang diuji')}catch{setError('Periksa izin audio dan volume perangkat')}}
  useEffect(()=>{if(!sound)return;const unlock=()=>{if(soundEnabled.current)unlockSound().catch(()=>{})};document.addEventListener('pointerdown',unlock,{passive:true});document.addEventListener('keydown',unlock);return()=>{document.removeEventListener('pointerdown',unlock);document.removeEventListener('keydown',unlock)}},[sound]);
  // token state holds ONLY the public account ID, never a credential.
+ const [enrollment,setEnrollment]=useState(null);
  const [token,setToken]=useState('');const [user,setUser]=useState(null),[checking,setChecking]=useState(true),[needOTP,setNeedOTP]=useState(false),[visit,setVisit]=useState(null);const sessionEpoch=useRef(0);
  const [theme,setTheme]=useState(()=>['light','dark','ppa'].includes(localStorage.getItem('ppa_theme'))?localStorage.getItem('ppa_theme'):'dark'),[lang,setLang]=useState(localStorage.getItem('ppa_lang')||'id');
  const [page,setPage]=useState(()=>{const p=new URLSearchParams(location.search).get('open');return ['chat','calls','groups','tasks'].includes(p)?p:'home'}),[users,setUsers]=useState([]),[messages,setMessages]=useState([]),[selected,setSelected]=useState(null),[mobileChat,setMobileChat]=useState(false),[menu,setMenu]=useState(false),[search,setSearch]=useState('');
@@ -120,7 +121,7 @@ function App(){
      if(!opts.signal)opts={...opts,signal:timeout};
      else if(typeof AbortSignal.any==='function')opts={...opts,signal:AbortSignal.any([opts.signal,timeout])};
    }
-   const r=await fetch(API+path,{...opts,credentials:'same-origin',cache:'no-store',headers:{...(opts.body instanceof FormData?{}:{'Content-Type':'application/json'}),'X-PPA-Client':'web',...(session?{'X-PPA-User':session}:{}),...opts.headers}});const d=await r.json().catch(()=>({}));if(!r.ok){if(r.status===401&&session&&epoch===sessionEpoch.current&&path!='/api/auth/login'){clearSession();setError(tr('Sesi berakhir. Silakan masuk kembali.','Session expired. Sign in again.'))}const e=Error(typeof d.detail==='string'?d.detail:'Permintaan gagal ('+r.status+')');e.status=r.status;throw e}if(epoch!==sessionEpoch.current)throw Error('Sesi berubah.');return d}
+   const r=await fetch(API+path,{...opts,credentials:'same-origin',cache:'no-store',headers:{...(opts.body instanceof FormData?{}:{'Content-Type':'application/json'}),'X-PPA-Client':'web',...(session?{'X-PPA-User':session}:{}),...opts.headers}});const d=await r.json().catch(()=>({}));if(!r.ok){if(r.status===401&&session&&epoch===sessionEpoch.current&&path!='/api/auth/login'){clearSession();setError(tr('Sesi berakhir. Silakan masuk kembali.','Session expired. Sign in again.'))}const e=Error(typeof d.detail==='string'?d.detail:'Permintaan gagal ('+r.status+')');e.status=r.status;e.secret=d.detail?.enrollment_secret;throw e}if(epoch!==sessionEpoch.current)throw Error('Sesi berubah.');return d}
  useEffect(()=>{if(!token||!user)return;let alive=true;async function check(){try{const r=await navigator.serviceWorker?.getRegistration('/');const sub=await r?.pushManager?.getSubscription();const d=sub?await auth('/api/push/status',{method:'POST',body:JSON.stringify({endpoint:sub.endpoint})}):null;if(alive)pushActive.current=!!d?.registered&&window.Notification?.permission==='granted'}catch{if(alive)pushActive.current=false}}check();window.addEventListener('focus',check);return()=>{alive=false;window.removeEventListener('focus',check)}},[token,user?.id]);
  useEffect(()=>{document.documentElement.dataset.theme=theme;localStorage.setItem('ppa_theme',theme);document.querySelector('meta[name="theme-color"]')?.setAttribute('content',theme==='ppa'?'#bd1729':theme==='light'?'#edf2f8':'#101d2e')},[theme]);useEffect(()=>{document.documentElement.lang=lang;localStorage.setItem('ppa_lang',lang)},[lang]);
  const calls=useCalls(user?.id,auth,()=>{if(!document.hidden||!pushActive.current)chime(true)});
@@ -192,7 +193,30 @@ function App(){
  useEffect(()=>{bottom.current?.scrollIntoView({block:'end',behavior:'instant'})},[messages.length,selected,mobileChat,Object.keys(typers).length]);
  useEffect(()=>{if(!notice)return;const timer=setTimeout(()=>setNotice(''),3000);return()=>clearTimeout(timer)},[notice]);
  function select(id){setPollOpen(false);setHistorySearch('');setShowHistorySearch(false);stopTyping();setAlerts(false);setIncoming(null);if(choice.current!==id){choice.current=id;generation.current++;setSelected(id);setMessages([]);setReply(null);setPinned(null);setText('');setFile(null)}setMobileChat(true);setPage('chat');setMenu(false)}
- async function doLogin(e){e.preventDefault();if(busy)return;setBusy(true);setError('');try{if(location.protocol!=='https:')throw Error('Buka alamat HTTPS PPA CONNECT untuk masuk.');const d=await auth('/api/auth/login',{method:'POST',body:JSON.stringify({...login,browser:true})},'');sessionEpoch.current++;setUser(d.user);setToken(String(d.user.id));setLogin({email:'',password:'',otp:''});setNeedOTP(false);setShowPassword(false)}catch(e){if(e.status===428)setNeedOTP(true);setError(e.message)}finally{setBusy(false)}}
+ function resetEnrollment(){
+   setEnrollment(null);setLogin({email:login.email,password:'',otp:''})
+   setNeedOTP(false);setError('');setShowPassword(false)
+ }
+ async function doLogin(e){
+   e.preventDefault()
+   if(busy)return
+   setBusy(true);setError('')
+   try{
+     if(location.protocol!=='https:')throw Error('Buka alamat HTTPS PPA CONNECT untuk masuk.')
+     const d=await auth('/api/auth/login',{method:'POST',body:JSON.stringify({...login,browser:true})},'')
+     if(d.recovery_codes){
+       resetEnrollment()
+       setEnrollment({codes:d.recovery_codes})
+       return
+     }
+     sessionEpoch.current++;setUser(d.user);setToken(String(d.user.id))
+     setLogin({email:'',password:'',otp:''});setNeedOTP(false);setShowPassword(false)
+   }catch(e){
+     if(e.secret){setEnrollment({secret:e.secret});return}
+     if(e.status===428)setNeedOTP(true)
+     setError(e.message)
+   }finally{setBusy(false)}
+ }
  function pick(f){if(!f)return;if(f.size>MAX||!f.size){setError('File kosong atau melebihi 10 MB');return}setFile(f)}
  async function send(e){e.preventDefault();if(sending||(!text.trim()&&!file))return;const id=selected,gen=generation.current;stopTyping();setSending(true);setError('');try{let m;if(file){const body=new FormData();body.append('file',file);body.append('body',text);if(reply)body.append('reply_id',reply.id);if(id!=null)body.append('recipient_id',id);m=await auth('/api/messages/attachment',{method:'POST',body})}else m=await auth('/api/messages',{method:'POST',body:JSON.stringify({body:text,recipient_id:id,reply_id:reply?.id??null})});if(gen===generation.current){setMessages(old=>merge(old,[m]));setText('');setReply(null);setFile(null)}}catch(e){setError(e.message)}finally{setSending(false)}}
  async function createUser(e){e.preventDefault();setBusy(true);setError('');try{await auth('/api/admin/users',{method:'POST',body:JSON.stringify(form)});setUsers(await auth('/api/users'));setShowCreate(false);setForm(blank);setNotice(tr('Akun berhasil dibuat','Account created'))}catch(e){setError(e.message)}finally{setBusy(false)}}
@@ -214,6 +238,31 @@ function App(){
  }, [users, lang]);
  const tools=<><button className="icon-btn" aria-label="Toggle theme" title={tr('Ganti tema: terang / gelap / PPA','Cycle light / dark / PPA')} onClick={()=>setTheme(({dark:'light',light:'ppa',ppa:'dark'})[theme]||'dark')}>{theme==='dark'?<Sun size={20}/>:theme==='light'?<img className="theme-mini-logo" src="/ppa-logo.png" alt="PPA"/>:<Moon size={20}/>}</button><button className="language" aria-label="Change language" onClick={()=>setLang(lang==='id'?'en':'id')}><Globe size={18}/>{lang.toUpperCase()}</button></>;
  if(checking)return <main className="login-wrap"><section className="login-card"><div className="brand-mark"><img src="/ppa-logo.png" alt="Logo PPA"/></div><h2>PPA CONNECT</h2><p role="status">Memeriksa sesi aman…</p></section></main>;
+ if(enrollment && !user)return <main className="login-wrap ppa-login" style={{display:'grid',gridTemplateColumns:'1fr',justifyItems:'center'}}>
+   <section className="login-card" style={{maxWidth:480,width:'100%',overflowWrap:'anywhere'}}>
+     <div className="eyebrow">PPA CONNECT / KEAMANAN ADMIN</div>
+     {enrollment.codes ? <>
+       <h2>Simpan kode pemulihan</h2>
+       <p>Kode ini hanya muncul sekali. Simpan di tempat aman di luar perangkat utama. Semua kode lama sudah tidak berlaku.</p>
+       <div className="recovery-grid">{enrollment.codes.map(code=><code key={code}>{code}</code>)}</div>
+       <p>Untuk masuk, tunggu kode enam digit berikutnya dari Authenticator.</p>
+       <button className="primary" onClick={()=>{resetEnrollment();setNeedOTP(true)}}>Sudah saya simpan, lanjut masuk</button>
+     </> : <>
+       <h2>Hubungkan Authenticator</h2>
+       <p>Tambahkan akun {login.email} secara manual dengan kunci berbasis waktu ini. Selesaikan dalam 10 menit. Jangan bagikan kunci.</p>
+       <code>{enrollment.secret}</code>
+       <form onSubmit={doLogin}>
+         <label>Kode dari Authenticator baru
+           <div className="login-field"><Shield size={18}/><input autoFocus required inputMode="numeric" pattern="[0-9]{6}" maxLength={6}
+             autoComplete="one-time-code" value={login.enrollment_otp||''} onChange={e=>setLogin({...login,enrollment_otp:e.target.value})}/></div>
+         </label>
+         <button className="primary" disabled={busy}>Verifikasi dan aktifkan</button>
+         <button className="secondary" type="button" disabled={busy} onClick={resetEnrollment}>Batal</button>
+       </form>
+       {error&&<p role="alert" className="error">{error}</p>}
+     </>}
+   </section>
+ </main>
  if(!token||!user)return <main className="login-wrap ppa-login"><PointerSpotlight enabled={motionPrefs.enabled}/><div className="login-story"><div className="story-brand"><div className="brand-mark small"><img src="/ppa-logo.png" alt="Logo PPA"/></div><span><b>PPA CONNECT</b><small>INTERNAL WORKSPACE</small></span></div><div className="eyebrow"><span className="live-dot"/> DIGITAL WORKSPACE</div><h1>{tr('Terhubung.','Connected.')}<br/>{tr('Bergerak bersama.','Moving together.')}</h1><p>{tr('Ruang kerja digital untuk kolaborasi, percakapan dan berbagi dokumen.','Your digital workspace for conversations and collaboration.')}</p><div className="story-features"><span><MessageCircle size={17}/>{tr('Percakapan','Messaging')}</span><span><FolderOpen size={17}/>{tr('Berbagi file','File sharing')}</span><span><Users size={17}/>{tr('Direktori','Directory')}</span></div><div className="story-card"><Shield size={23}/><span>INTERNAL PLATFORM<br/><small>PT Putra Perkasa Abadi</small></span></div></div><section className="login-card"><div className="brand-mark"><img src="/ppa-logo.png" alt="Logo PPA"/></div><div className="eyebrow">PPA CONNECT / WORKSPACE</div><h2>{tr('Selamat datang','Welcome back')}</h2><p>{tr('Masuk untuk melanjutkan ke ruang kerja.','Sign in to your workspace.')}</p><form onSubmit={doLogin}><label>{tr('Email perusahaan','Company email')}<div className="login-field"><Mail size={18}/><input type="email" autoComplete="username" placeholder="nama@perusahaan" required value={login.email} onChange={e=>{setLogin({...login,email:e.target.value,otp:''});setNeedOTP(false)}}/></div></label><label>Password<div className="login-field"><LockKeyhole size={18}/><input type={showPassword?'text':'password'} autoComplete="current-password" required value={login.password} onChange={e=>setLogin({...login,password:e.target.value})}/><button type="button" className="icon-btn password-toggle" aria-label={showPassword?tr('Sembunyikan password','Hide password'):tr('Tampilkan password','Show password')} onClick={()=>setShowPassword(v=>!v)}>{showPassword?<EyeOff size={19}/>:<Eye size={19}/>}</button></div></label>{needOTP&&<label>Kode Authenticator atau recovery code<div className="login-field"><Shield size={18}/><input autoComplete="one-time-code" required maxLength={24} value={login.otp} onChange={e=>setLogin({...login,otp:e.target.value})}/></div><small className="login-mfa-hint">Gunakan kode baru jika kode sebelumnya sudah dipakai.</small></label>}<LoginButton busy={busy} enabled={motionPrefs.enabled} tr={tr}/></form>{error&&<p className="error" role="alert">{error}</p>}<div className="login-tools">{tools}</div><small className="login-security"><Shield size={13}/>{tr('Akses terbatas untuk karyawan PPA','Restricted to PPA employees')}</small></section></main>;
  function openPage(id, card, filter = 'active') {
    if (card) captureCard(card);

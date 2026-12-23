@@ -28,6 +28,7 @@ async function setup(browser, id) {
     headers: {'X-PPA-Client': 'web'},
     data: {
       browser: true,
+      otp: id === 1 ? require('./fixture-otp.cjs')() : '',
       email: id === 1 ? 'admin@ppa.local' : 'user2@ppa.local',
       password: id === 1 ? 'TestOnlyAdmin123!' : 'TestOnlyStaff123!',
     },

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from fastapi import HTTPException
-from fastapi.testclient import TestClient
+from fixture_client import TestClient
 from sqlalchemy import event
 
 from test_messaging import app

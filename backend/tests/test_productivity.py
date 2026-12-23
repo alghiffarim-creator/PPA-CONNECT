@@ -1,7 +1,7 @@
 """V2.8 authorization, progress and routing regression tests."""
 import time, unittest, uuid
 from unittest.mock import patch
-from fastapi.testclient import TestClient
+from fixture_client import TestClient
 from test_messaging import app
 from app import main, productivity
 

@@ -1,7 +1,7 @@
 """V2.9 integration tests: no production data, no external scanner/push required."""
 import base64, time, uuid, unittest, os
 from unittest.mock import patch
-from fastapi.testclient import TestClient
+from fixture_client import TestClient
 from starlette.websockets import WebSocketDisconnect
 from test_messaging import app
 from app import main, enterprise as ent
@@ -87,7 +87,7 @@ class EnterpriseTests(unittest.TestCase):
             r=c.post('/api/auth/login',json={'email':email,'password':pw});h={'Authorization':'Bearer '+r.json()['access_token']}
             self.assertEqual(c.post('/api/admin/backup',headers=h,json={'password':pw,'passphrase':'BackupPassphrase42!'}).status_code,403)
             self.assertEqual(c.post('/api/admin/backup',headers=admin,json={'password':'incorrect','passphrase':'BackupPassphrase42!'}).status_code,400)
-            r=c.post('/api/admin/backup',headers=admin,json={'password':'TestOnlyAdmin123!','passphrase':'BackupPassphrase42!'});self.assertEqual(r.status_code,200,r.text[:200]);self.assertTrue(ent.decrypt_backup(r.content,'BackupPassphrase42!').startswith(b'SQLite format 3'))
+            r=c.post('/api/admin/backup',headers=admin,json={'password':'TestOnlyAdmin123!','otp':c.backup_code,'passphrase':'BackupPassphrase42!'});self.assertEqual(r.status_code,200,r.text[:200]);self.assertTrue(ent.decrypt_backup(r.content,'BackupPassphrase42!').startswith(b'SQLite format 3'))
             with self.assertRaises(Exception):ent.decrypt_backup(r.content,'incorrect')
             with self.assertRaises(Exception):ent.decrypt_backup(r.content[:-1]+bytes([r.content[-1]^1]),'BackupPassphrase42!')
             self.assertEqual(c.post('/api/messages/attachment',headers=h,files={'file':('fake.pdf',b'bad','application/pdf')}).status_code,400)

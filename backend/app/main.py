@@ -262,11 +262,14 @@ def admin_only(user: User = Depends(current_user)):
     if user.role != "admin": raise HTTPException(403, "Khusus administrator")
     return user
 
+ADMIN_ROLES = ("admin", "department_admin")
+
 class LoginIn(BaseModel):
     email: str
     password: str
     otp: str = ""
     browser: bool = False
+    enrollment_otp: str = ""
 class UserIn(BaseModel):
     name: str
     email: str
@@ -325,6 +328,12 @@ def seed_admin():
             db.query(PushDevice).delete()
             db.add(SecurityMigration(name='v29_browser_cookie',applied=int(time.time())))
             db.commit()
+        if not db.get(SecurityMigration, "mandatory_admin_mfa_v1"):
+            admins = db.query(User.id).filter(User.role.in_(ADMIN_ROLES))
+            db.query(LoginSession).filter(LoginSession.user_id.in_(admins)).update(
+                {"revoked": True}, synchronize_session=False)
+            db.add(SecurityMigration(name="mandatory_admin_mfa_v1", applied=int(time.time())))
+            db.commit()
         if not db.query(User).first():
             if not strong_password(ADMIN_PASSWORD):
                 logging.getLogger("uvicorn.error").warning("Database baru: set ADMIN_EMAIL dan ADMIN_PASSWORD unik minimal 14 karakter sebelum membuat admin pertama. Tidak ada password bawaan.")
@@ -351,6 +360,44 @@ def android_radar_download(user: User = Depends(current_user)):
 @app.get("/api/health")
 def health(): return {"status":"ok","service":"PPA CONNECT API","version":"3.0.2"}
 
+def reject_factor(db, user):
+    audit(db, user.id, "mfa_failed", user.id)
+    db.commit()
+    raise HTTPException(401, "Kode verifikasi tidak valid atau telah digunakan.")
+
+
+def enroll_admin(db, user, row, otp):
+    """Registration and replacement never grant a session by themselves."""
+    now = int(time.time())
+    if not otp:
+        if row is None:
+            row = AccountMFA(user_id=user.id)
+            db.add(row)
+        secret = ent.new_secret()
+        row.pending = ent.seal(SECRET_KEY, user.id, secret)
+        row.pending_until = now + 600
+        audit(db, user.id, "admin_mfa_setup", user.id)
+        db.commit()
+        raise HTTPException(428, {"enrollment_secret": secret, "expires_in": 600})
+    if not row or not row.pending or row.pending_until <= now:
+        raise HTTPException(409, "Pendaftaran kedaluwarsa. Batalkan dan mulai kembali.")
+    step = ent.matching_step(ent.unseal(SECRET_KEY, user.id, row.pending), otp)
+    if step is None:
+        reject_factor(db, user)
+    codes, hashed = ent.new_recovery(SECRET_KEY, user.id)
+    changed = db.query(AccountMFA).filter_by(
+        user_id=user.id, pending=row.pending, secret=row.secret, recovery=row.recovery
+    ).update(dict(secret=row.pending, pending="", pending_until=0, last_step=step,
+                  recovery=hashed), synchronize_session=False)
+    if changed != 1:
+        raise HTTPException(409, "Pengaturan berubah. Mulai kembali.")
+    db.query(LoginSession).filter_by(user_id=user.id).update({"revoked": True})
+    db.query(PushDevice).filter_by(user_id=user.id).delete()
+    audit(db, user.id, "admin_mfa_replaced" if row.secret else "admin_mfa_enabled", user.id)
+    db.commit()
+    return codes
+
+
 @app.post("/api/auth/login")
 def login(data: LoginIn, request: Request, response: Response, db: Session = Depends(db_session)):
     if data.browser:
@@ -368,12 +415,30 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
     if not user or not user.active or not valid:
         audit(db, 0, 'login_failed', account_key); db.commit()
         raise HTTPException(401, "Email atau password salah")
-    mfa=db.get(AccountMFA,user.id)
+    # Serialize login with changes to account privileges and credentials on PostgreSQL.
+    original_hash = user.password_hash
+    user = db.query(User).filter_by(id=user.id).populate_existing().with_for_update().first()
+    if not user or not user.active or user.password_hash != original_hash:
+        raise HTTPException(401, "Email atau password salah")
+    mfa = db.get(AccountMFA, user.id)
+    required = user.role in ADMIN_ROLES
+    codes = None
     if mfa and mfa.secret:
-        if not data.otp.strip():raise HTTPException(428,'Masukkan kode Authenticator atau recovery code.')
-        if not consume_factor(db,mfa,data.otp):
-            audit(db,user.id,'mfa_failed',user.id);db.commit()
-            raise HTTPException(401,'Kode verifikasi tidak valid atau telah digunakan.')
+        if not data.otp.strip():
+            raise HTTPException(428, "Masukkan kode Authenticator atau recovery code.")
+        if required and len(data.otp.strip()) > 6:
+            digest = ent.recovery_digest(SECRET_KEY, user.id, data.otp)
+            if not any(hmac.compare_digest(digest, v) for v in json.loads(mfa.recovery)):
+                reject_factor(db, user)
+            codes = enroll_admin(db, user, mfa, data.enrollment_otp)
+        elif not consume_factor(db, mfa, data.otp, allow_recovery=not required):
+            reject_factor(db, user)
+    elif required:
+        codes = enroll_admin(db, user, mfa, data.enrollment_otp)
+    if codes is not None:
+        # Show recovery codes before issuing any session. Require a fresh TOTP to sign in.
+        login_accounts.clear(account_key)
+        return JSONResponse({"recovery_codes": codes}, status_code=202)
     login_accounts.clear(account_key)
     if os.getenv("PPA_REHASH_ON_LOGIN", "1") == "1" and not user.password_hash.startswith(ARGON_PREFIX):
         upgraded = hash_password(data.password)
@@ -1294,7 +1359,7 @@ def push_test(data:PushEndpointIn,creds:HTTPAuthorizationCredentials=Depends(ses
 
 @app.get('/api/security/status')
 def security_status(db:Session=Depends(db_session),user:User=Depends(current_user)):
-    return {"version":"3.0.2", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
+    return {"version":"3.0.2", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_required":user.role in ADMIN_ROLES, "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
             "login_window_seconds":300, "push_library":push_transport.transport_available(),
             "legacy_password_hash":not user.password_hash.startswith(ARGON_PREFIX)}
 
@@ -1349,6 +1414,8 @@ def mfa_confirm(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_cr
 
 @app.post('/api/security/mfa/disable')
 def mfa_disable(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(current_user)):
+    if user.role in ADMIN_ROLES:
+        raise HTTPException(403, "2FA wajib untuk administrator.")
     row=db.get(AccountMFA,user.id)
     if not row or not row.secret:raise HTTPException(400,'2FA belum aktif.')
     reauthenticate(db,user,data.password,data.otp,'mfa_disable')

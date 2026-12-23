@@ -3,7 +3,7 @@ import os
 import time
 import unittest
 from unittest.mock import patch
-from fastapi.testclient import TestClient
+from fixture_client import TestClient
 from test_messaging import app
 from app import radar, radius, wara
 

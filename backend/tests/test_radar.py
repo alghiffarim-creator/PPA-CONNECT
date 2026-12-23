@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 from xml.etree import ElementTree
 
-from fastapi.testclient import TestClient
+from fixture_client import TestClient
 from test_messaging import app
 
 ACCESS = "/api/field/me/radar-access"
