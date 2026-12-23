@@ -10,6 +10,11 @@ if os.getenv('PPA_MODE','local') not in ('local','cloud'):
     raise RuntimeError('PPA_MODE must be local or cloud')
 
 def database_url(raw):
+    # Only the isolated Railway test container can select this fixed peer-auth socket.
+    if (CLOUD and os.getenv('RAILWAY_SERVICE_NAME') == 'ppa-2fa-test'
+            and os.getenv('RAILWAY_ENVIRONMENT_NAME') == 'staging'
+            and raw == 'postgresql+psycopg://ppa@/ppa_test?host=/run/ppa-test'):
+        return make_url(raw)
     url=make_url(raw)
     if url.drivername in ('postgres','postgresql','postgresql+psycopg'):
         url=url.set(drivername='postgresql+psycopg')
