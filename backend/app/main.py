@@ -382,7 +382,11 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         if changed != 1:
             raise HTTPException(409, "Silakan ulangi login.")
         audit(db, user.id, "password_hash_upgrade", user.id)
-    if data.browser and request.cookies.get(ent.COOKIE):
+    return issue_session(db, user, request, response, data.browser)
+
+
+def issue_session(db, user, request, response, browser):
+    if browser and request.cookies.get(ent.COOKIE):
         try:
             previous=decode_token(request.cookies[ent.COOKIE]);old=db.get(LoginSession,previous.get('sid'))
             if old and old.user_id==previous['sub']:old.revoked=True
@@ -391,7 +395,7 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
     db.add(LoginSession(id=sid,user_id=user.id,device=request.headers.get('user-agent','Unknown')[:250],created=now,expires=now+43200))
     audit(db,user.id,'login',user.id);db.commit()
     token=make_token(user,sid)
-    if data.browser:
+    if browser:
         response.set_cookie(ent.COOKIE,token,max_age=43200,path='/',secure=True,httponly=True,samesite='strict')
         return {'user':user_dict(user),'session':'cookie'}
     return {"access_token":token,"token_type":"bearer","user":user_dict(user)}
@@ -429,6 +433,7 @@ def deactivate_user(user_id: int, db: Session = Depends(db_session), admin: User
     u = db.get(User, user_id)
     if not u: raise HTTPException(404, "Pengguna tidak ditemukan")
     if u.id == admin.id: raise HTTPException(400, "Admin tidak dapat menonaktifkan akunnya sendiri")
+    passkeys.revoke_all(db, u.id)
     u.active = False; db.query(LoginSession).filter_by(user_id=u.id).update({"revoked":True}); audit(db,admin.id,"user_deactivate",u.id); db.commit()
     return {"message":"Akun dinonaktifkan"}
 
@@ -1118,6 +1123,7 @@ def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:U
     if uid==admin.id and (not data.active or data.role!='admin'):raise HTTPException(400,'Tidak dapat mencabut akses admin sendiri')
     changed_access = u.role != data.role or u.department != data.department or u.active != data.active
     u.name=data.name.strip();u.department=data.department.strip();u.role=data.role;u.active=data.active
+    if changed_access:passkeys.revoke_all(db, uid)
     if changed_access:db.query(LoginSession).filter_by(user_id=uid).update({'revoked':True})
     audit(db,admin.id,'user_update',uid);db.commit();return user_dict(u)
 @app.post('/api/admin/accounts/{uid}/reset-password')
@@ -1127,6 +1133,7 @@ def admin_reset(uid:int,data:ResetIn,db:Session=Depends(db_session),admin:User=D
     if uid==admin.id:raise HTTPException(400,'Gunakan ubah password untuk akun sendiri')
     enforce_limit(actions, (admin.id, 'reset_password'), 10, 300)
     require_strong_password(data.password)
+    passkeys.revoke_all(db, uid)
     u.password_hash=hash_password(data.password);db.query(LoginSession).filter_by(user_id=uid).update({'revoked':True});audit(db,admin.id,'password_reset',uid);db.commit();return {'ok':True}
 @app.get('/api/admin/sessions')
 def admin_sessions(db:Session=Depends(db_session),admin:User=Depends(admin_only)):
@@ -1386,6 +1393,7 @@ from . import productivity
 from . import radar
 from . import radius
 from . import sealed
+from . import passkeys
 
 # Same-origin production SPA (no dev server, no source files, API/WS registered first).
 if cloud.CLOUD:
