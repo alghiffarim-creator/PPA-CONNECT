@@ -10,6 +10,25 @@ class EnterpriseTests(unittest.TestCase):
     def make_user(self,c):
         pw='TestOnlyAdmin123!';r=c.post('/api/auth/login',json={'email':'admin@ppa.local','password':pw});self.assertEqual(r.status_code,200,r.text)
         a={'Authorization':'Bearer '+r.json()['access_token']};email='v29_'+uuid.uuid4().hex[:10]+'@ppa.local';p='TestOnlyEnterprise42!';r=c.post('/api/admin/users',headers=a,json={'name':'Test Profile','email':email,'password':p,'department':'Planning','role':'staff'});self.assertEqual(r.status_code,200,r.text);return a,r.json()['id'],email,p
+    def test_native_login_challenge(self):
+        with TestClient(app,base_url='https://testserver') as c:
+            _,uid,email,pw=self.make_user(c)
+            def login(**fields):
+                return c.post('/api/auth/login',json={'email':email,'password':pw,**fields})
+            token=login().json()['access_token']
+            headers={'Authorization':'Bearer '+token}
+            def security(action,**fields):
+                return c.post('/api/security/mfa/'+action,headers=headers,json={'password':pw,**fields}).raise_for_status().json()
+            secret=security('setup')['secret']
+            step=int(time.time())//30
+            codes=security('confirm',otp=ent.totp(secret,step))['recovery_codes']
+            self.assertEqual(login(password='wrong').status_code,401)
+            self.assertEqual(login().status_code,428)
+            self.assertEqual(login(otp='wrong').status_code,401)
+            self.assertIn('access_token',login(otp=codes[0]).json())
+            self.assertEqual(login(otp=codes[0]).status_code,401)
+            self.assertIn('access_token',login(otp=ent.totp(secret,step+1)).json())
+
     def test_cookie_mfa_profile_sessions(self):
         with TestClient(app,base_url='https://testserver') as c:
             admin,uid,email,pw=self.make_user(c)

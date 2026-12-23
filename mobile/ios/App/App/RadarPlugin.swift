@@ -80,6 +80,10 @@ public final class RadarPlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             guard self.token.isEmpty else { call.reject("Sudah masuk"); return }
             self.request("/api/auth/login", ["email":call.getString("email") ?? "",
                 "password":call.getString("password") ?? "", "otp":call.getString("otp") ?? ""]) { code, data in
+                if code == 428 {
+                    call.reject("Masukkan kode Authenticator atau kode pemulihan.", "MFA_REQUIRED")
+                    return
+                }
                 guard code == 200, self.token.isEmpty, let value = data["access_token"] as? String else {
                     call.reject("Periksa akun, OTP dan koneksi."); return
                 }

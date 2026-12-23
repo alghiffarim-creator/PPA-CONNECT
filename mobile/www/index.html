@@ -16,8 +16,9 @@
 <form id="login">
 <label>Email<input type="email" id="email" autocomplete="username" required></label>
 <label>Kata sandi<input type="password" id="password" autocomplete="current-password" required></label>
-<label>OTP jika diaktifkan<input id="otp" inputmode="numeric" autocomplete="one-time-code"></label>
-<button>Masuk</button>
+<label id="factor" hidden>Kode Authenticator atau kode pemulihan
+<input id="otp" type="text" autocapitalize="none" spellcheck="false" autocomplete="one-time-code" disabled></label>
+<button id="submitLogin" type="submit">Masuk</button>
 </form>
 <section id="session" hidden>
 <div id="android" hidden>

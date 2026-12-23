@@ -1,6 +1,6 @@
 const radar = window.Capacitor.Plugins.Radar
 const el = id => document.getElementById(id)
-const wita = new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Makassar',timeStyle:'medium'})
+const wita = new Intl.DateTimeFormat('id-ID',{timeZone:'Asia/Makassar',hour:'2-digit',minute:'2-digit',second:'2-digit'})
 let due=0, pending=false, loggedIn=false
 async function schedule(){
   if(!loggedIn || pending) return
@@ -40,7 +40,7 @@ async function refresh(){
   if(state.version && state.active && state.last && Date.now()-state.last>=45000 && state.message==='Posisi dibagikan')
     el('message').textContent='Pembaruan terlambat · menunggu posisi baru'
   el('question').hidden=!state.prompt
-  el('reason').textContent=state.prompt?.reason || ''
+  el('reason').textContent=(state.prompt && state.prompt.reason) || ''
 }
 async function run(method,data){
   el('error').textContent=''
@@ -52,11 +52,46 @@ el('reload').onclick=schedule
 el('permissions').onclick=()=>run('settings',{gps:false})
 el('gpsSettings').onclick=()=>run('settings',{gps:true})
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){due=0; refresh().catch(()=>{})}})
-el('login').onsubmit=event=>{
+let signingIn=false
+function challenge(required){
+  el('factor').hidden=!required
+  el('otp').disabled=!required
+  el('otp').required=required
+  el('otp').value=''
+  el('submitLogin').textContent=required?'Verifikasi dan masuk':'Masuk'
+}
+for(const name of ['email','password']){
+  el(name).oninput=()=>{challenge(false);el('error').textContent=''}
+}
+el('login').onsubmit=async event=>{
   event.preventDefault()
-  const data={email:el('email').value.trim(),password:el('password').value,otp:el('otp').value}
-  el('password').value=el('otp').value=''
-  run('login',data)
+  if(signingIn) return
+  const data={email:el('email').value.trim(),password:el('password').value}
+  if(!el('factor').hidden){
+    data.otp=el('otp').value.trim()
+    if(!data.otp){el('error').textContent='Masukkan kode verifikasi.';return}
+  }
+  signingIn=true
+  el('error').textContent=''
+  el('submitLogin').disabled=true
+  el('submitLogin').textContent='Memeriksa…'
+  for(const id of ['email','password','otp']) el(id).readOnly=true
+  try {
+    await radar.login(data)
+    challenge(false)
+    el('password').value=''
+  } catch(e){
+    const retry=e.code==='MFA_REQUIRED' || (data.otp && e.code==='HTTP_401')
+    challenge(!!retry)
+    if(!retry) el('password').value=''
+    el('error').textContent=e.message
+  } finally {
+    signingIn=false
+    for(const id of ['email','password','otp']) el(id).readOnly=false
+    el('submitLogin').disabled=false
+    if(!el('factor').hidden) el('otp').focus()
+  }
+  await refresh()
 }
 el('start').onclick=async()=>{
   el('start').disabled=true

@@ -33,8 +33,9 @@ class Api(token:String?=null) {
         try {
             c.instanceFollowRedirects=false
             c.useCaches=false
-            c.connectTimeout=5000
-            c.readTimeout=6000
+            // Allow time for TLS and password verification without delaying GPS requests.
+            c.connectTimeout=if(credential==null) 15000 else 5000
+            c.readTimeout=if(credential==null) 30000 else 6000
             c.setRequestProperty("Cache-Control","no-store")
             credential?.let { c.setRequestProperty("Authorization",it.header()) }
             if(body!=null){

@@ -22,22 +22,28 @@ class RadarPlugin:Plugin(){
     @PluginMethod fun login(call:PluginCall){
         worker.execute {
             try {
-                check(Session.api==null && ReleaseIntegrity.verified(context))
+                if(Session.api!=null) return@execute call.reject("Sudah masuk.")
+                if(!ReleaseIntegrity.verified(context)) return@execute call.reject("Keaslian aplikasi tidak dapat diverifikasi. Hubungi IT.")
                 val body=JSONObject().put("email",call.getString("email")).put("password",call.getString("password"))
-                    .put("otp",call.getString("otp",""))
+                call.getString("otp")?.trim()?.takeIf { it.isNotEmpty() }?.let { body.put("otp",it) }
                 val result=Api().request("/api/auth/login",body)
                 Session.api=Api(result.getString("access_token"))
                 Session.network="Terhubung"
                 Session.message="Silakan mulai saat shift aktif."
                 call.resolve()
             } catch(e:Refused){
+                if(e.status==428) return@execute call.reject("Masukkan kode Authenticator atau kode pemulihan.", "MFA_REQUIRED")
                 call.reject(when(e.status){
-                    428 -> "Masukkan OTP atau kode pemulihan."
                     429 -> "Terlalu banyak percobaan. Tunggu sebelum masuk kembali."
-                    401 -> "Periksa email, kata sandi dan OTP."
-                    else -> "Login gagal. Coba lagi nanti."
-                })
-            } catch(e:Exception){call.reject("Tidak dapat terhubung. Periksa koneksi internet.")}
+                    401 -> if(call.getString("otp").isNullOrBlank()) "Email atau kata sandi salah."
+                           else "Verifikasi gagal. Periksa akun dan gunakan kode baru."
+                    409 -> "Silakan ulangi login."
+                    else -> "Login gagal (HTTP ${e.status}). Coba lagi nanti."
+                }, "HTTP_${e.status}")
+            } catch(e:java.net.SocketTimeoutException){call.reject("Waktu koneksi habis. Periksa jaringan lalu coba lagi.")}
+              catch(e:javax.net.ssl.SSLException){call.reject("Koneksi aman gagal. Periksa tanggal dan jam HP.")}
+              catch(e:java.io.IOException){call.reject("Tidak dapat terhubung. Periksa koneksi internet.")}
+              catch(e:Exception){call.reject("Respons login tidak dapat diproses. Hubungi IT.")}
         }
     }
 
