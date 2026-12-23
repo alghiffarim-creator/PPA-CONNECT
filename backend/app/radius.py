@@ -35,6 +35,7 @@ class Presence:
     episode: dict | None = None
     until: float = 0
     updated: float = field(default_factory=monotonic)
+    needs_reset: bool = False
 
 
 # One current share per assignment. Never persist a sample or a trail.
@@ -226,6 +227,7 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         now = monotonic()
         if (not old or old.session != session or old.key != data.key or
                 (old.deadline <= now and (old.until <= now or data.position is not None))
+                or (old.needs_reset and data.position is not None)
                 or old.sequence >= data.sequence):
             raise HTTPException(409, "Sesi berbagi berakhir.")
         delay = min(seconds, TTL)
@@ -243,6 +245,15 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
             age = time() - sampled / 1000
             project = wara.approved_point if wara.LIVE else site_projection.approved_point
             point = project(sample.east, sample.north, sample.accuracy)
+            if wara.LIVE and point and sampled > old.sampled and age > 10:
+                # Drop a delayed fix without revoking the consenting session. Never
+                # extend its deadline. Require a coordinate-free resync before GPS.
+                old.point = old.episode = old.first = None
+                old.first_sample = 0
+                old.unavailable = True
+                old.sequence = data.sequence
+                old.needs_reset = True
+                raise HTTPException(409, "Posisi terlambat. Minta posisi baru.")
             if not point or sampled <= old.sampled or not -1 <= age <= 10:
                 _active.pop(key)
                 raise HTTPException(403, "Sampel tidak memenuhi syarat.")

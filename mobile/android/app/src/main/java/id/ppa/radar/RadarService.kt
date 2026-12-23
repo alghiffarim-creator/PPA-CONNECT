@@ -45,11 +45,13 @@ class RadarService:Service(){
     private var finalEnd=0L
     @Volatile private var onBreak=false
     private val retry=RetryWindow()
+    private val providerRetry=RetryWindow()
     private var reconnect=false
     private var freshAfter=0L
     private var gpsOff=false
     private var interval=0L
     private var lastSignal=0L
+    private var lastProviderContact=0L
     private var previous:Location?=null
     @Volatile private var callback:LocationCallback?=null
 
@@ -208,11 +210,27 @@ class RadarService:Service(){
             }
         }
         callback=listener
+        lastProviderContact=now()
         val req=LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY,seconds*1000)
             .setMaxUpdateAgeMillis(0).setMinUpdateIntervalMillis(seconds*1000)
             .setDurationMillis(maxOf(1,deadline-now())).build()
         fused.requestLocationUpdates(req,listener,main.looper)
-            .addOnFailureListener{if(callback===listener) finish("GPS tidak tersedia. Periksa Google Play Services.")}
+            .addOnFailureListener { error ->
+                if (!ended && callback===listener) runCatching {
+                    io.execute {
+                        if (callback!==listener || ended) return@execute
+                        if (error is SecurityException || !allowed(this)) {
+                            finish("Izin lokasi dicabut.")
+                        } else {
+                            // Play Services can disconnect while the screen is off.
+                            releaseGps()
+                            providerRetry.failed(now())
+                            Session.gps="Mencoba GPS kembali"
+                            guarded { send(null,true) }
+                        }
+                    }
+                }
+            }
     }
 
     private fun online()=connectivity.getNetworkCapabilities(connectivity.activeNetwork)
@@ -242,6 +260,11 @@ class RadarService:Service(){
                 return
             }
             if(!enabled) return
+            if(callback==null && now()>=providerRetry.next){
+                freshAfter=now()
+                subscribe(12,true)
+                return
+            }
             block()
         } catch(e:Refused){
             if(resumeAt>0 && now()>=deadline && e.status==403) active()
@@ -263,16 +286,23 @@ class RadarService:Service(){
         if(changed) runCatching {notifications.notify(10,notification())}
     }
     private fun tick(){
-        if(now()-lastSignal>(interval+6)*1000){
+        if(now()-lastSignal>(interval.coerceAtLeast(12)+6)*1000){
             Session.gps="Belum tersedia"
             previous=null
             send(null,true)
+            // A lost provider may stop delivering callbacks without a failure.
+            if(callback!=null && !ended && !onBreak && !reconnect && now()-lastProviderContact>=60000){
+                freshAfter=now()
+                subscribe(12,true)
+            }
         }
     }
     private fun sample(fix:Location){
         val stamp=fix.elapsedRealtimeNanos/1000000
         if(!gps() || !fix.hasAccuracy() ||
             !freshFix(now(),stamp,freshAfter,System.currentTimeMillis()-fix.time,fix.accuracy)) return
+        lastProviderContact=now()
+        providerRetry.clear()
         freshAfter=stamp
         Session.gps="±${ceil(fix.accuracy.toDouble()).toInt()} m"
         val reading=fence.check(fix.latitude,fix.longitude,fix.accuracy.toDouble())

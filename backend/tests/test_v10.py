@@ -13,6 +13,13 @@ from app import main, radar, radius, wara
 
 
 class V10(unittest.TestCase):
+    def test_wita_work_window(self):
+        day = datetime(2030, 1, 10, 9, tzinfo=radar.WITA)
+        shift = radar.FieldShift(day=day.date(), start="07:00", end="16:50")
+        for hour, minute, expected in [(11,59,60),(12,0,0),(12,59,0),(13,0,13800),
+                                       (16,49,60),(16,50,0),(16,51,0)]:
+            self.assertEqual(radius.window(shift, day.replace(hour=hour, minute=minute)), expected)
+
     def test_site_grant(self):
         admin = main.User(id=42, role="admin")
         with (patch.object(radar, "SITE", "mess-wara"),
@@ -86,6 +93,27 @@ class V10(unittest.TestCase):
                           patch.object(radius, "time", return_value=ts/1000+elapsed)):
                         self.assertEqual(fix(0, seq, elapsed).json()["visible"], seq==6)
                         self.assertEqual(radius.current_status(shift, day, db).get("still", 0), 0)
+                # V10.6: a slow packet must never publish a point or revoke consent.
+                for idx, lag in [(4, 21), (5, 13)]:
+                    user_shift = db.get(radar.FieldShift, shifts[idx])
+                    with (patch.object(radius, "monotonic", return_value=t+24+lag),
+                          patch.object(radius, "time", return_value=ts/1000+24+lag)):
+                        self.assertEqual(fix(idx, 3, 24).status_code, 409)
+                        status = radius.current_status(user_shift, day, db)
+                        self.assertEqual(status["last_fix"], ts+12000)
+                        self.assertEqual(status["share_state"], "unavailable")
+                        self.assertNotIn("position", status)
+                        self.assertNotIn("still", status)
+                        self.assertEqual(fix(idx, 4, 24+lag).status_code, 409)
+                        self.assertEqual(post(idx, "inside", key=keys[idx], sequence=3).status_code, 409)
+                    # Longer than TTL; the original key must still work without start.
+                    with patch.object(radius, "monotonic", return_value=t+180):
+                        post(idx, "inside", key=keys[idx], unavailable=True, sequence=5).raise_for_status()
+                    for seq, elapsed in [(6,181),(7,193)]:
+                        with (patch.object(radius, "monotonic", return_value=t+elapsed),
+                              patch.object(radius, "time", return_value=ts/1000+elapsed)):
+                            self.assertEqual(fix(idx, seq, elapsed).json()["visible"], seq==7)
+                            self.assertEqual(radius.current_status(user_shift, day, db).get("still",0),0)
                 post(0, "stop", key=keys[0]).raise_for_status()
                 self.assertEqual(post(0, "inside", key=keys[0], sequence=7).status_code, 409)
                 client.post("/api/auth/logout", headers=headers[1]).raise_for_status()
