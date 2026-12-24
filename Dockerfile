@@ -5,10 +5,17 @@ RUN npm ci --no-audit --no-fund
 COPY frontend/ ./
 RUN npm run build
 
+FROM postgres:18-bookworm AS pg
+FROM clamav/clamav-debian:stable AS signatures
 FROM python:3.12-slim-bookworm
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 PPA_MODE=cloud PPA_SEALED_CHAT=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=10000 PPA_MODE=cloud PPA_SEALED_CHAT=1 PPA_COMPACT_AV=1
 WORKDIR /app/backend
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates clamav clamav-freshclam libpq5 liblz4-1 libzstd1 && rm -rf /var/lib/apt/lists/*
+COPY --from=pg /usr/lib/postgresql/18/bin/pg_dump /usr/lib/postgresql/18/bin/pg_restore /usr/local/bin/
+COPY --from=pg /usr/lib/x86_64-linux-gnu/libpq.so.5.* /usr/local/lib/
+RUN ldconfig && pg_dump --version && pg_restore --version && sigtool --version
+COPY --from=signatures /var/lib/clamav/main.cvd /var/lib/clamav/daily.cvd /app/clam/
+COPY backend/freshclam.conf /app/
 COPY backend/requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt && pip check
 COPY backend/app ./app

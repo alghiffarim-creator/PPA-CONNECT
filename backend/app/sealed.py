@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import Column, Integer, String, Text
 from sqlalchemy.exc import IntegrityError
 
-from . import main as m, storage
+from . import main as m, storage, antivirus
 
 
 class Device(m.Base):
@@ -158,7 +158,7 @@ def publish(data: Publish, db=Depends(m.db_session), user=Depends(actor)):
 def devices(room: str, db=Depends(m.db_session), user=Depends(actor)):
     ids = members(db,user.id,room)
     rows = directory(db,ids)
-    return {"members":ids, "devices":{k:json.loads(v.identity) for k,v in rows.items()},
+    return {"attachments_allowed":not antivirus.required(), "members":ids, "devices":{k:json.loads(v.identity) for k,v in rows.items()},
             "count":len(json.loads(rows[mx(user.id)].prekeys)) if mx(user.id) in rows else 0}
 
 
@@ -204,6 +204,8 @@ def send(data: Envelope, db=Depends(m.db_session), user=Depends(actor)):
               and matches(c["body"], r"[A-Za-z0-9+/]{80,8192}"))
     file_key = None
     if data.blob is not None:
+        if antivirus.required():
+            raise HTTPException(403,"Lampiran E2EE tidak dapat dipindai. Kirim teks saja.")
         m.enforce_limit(m.actions,(user.id,"sealed_upload"),20,60)
         try:
             raw = base64.b64decode(data.blob,validate=True)
@@ -245,4 +247,6 @@ def download(eid:int, db=Depends(m.db_session), user=Depends(actor)):
     if not row or not own or not row.file_key or json.loads(row.audience).get(mx(user.id))!=own.did:
         raise HTTPException(404,"File tidak tersedia.")
     members(db,user.id,row.room)
+    if antivirus.required():
+        raise HTTPException(403,"Lampiran E2EE tidak dapat dipindai.")
     return {"blob":base64.b64encode(storage.read_bytes(storage.ROOT,row.file_key)).decode("ascii")}

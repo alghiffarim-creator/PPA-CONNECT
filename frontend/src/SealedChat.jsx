@@ -17,6 +17,7 @@ export function ChatSecurity({auth, user, users, peer, group}) {
 
 function Panel({auth,user,users,room,members,title,close}) {
   const dialog=useRef(null), channel=useRef(null), running=useRef(false), release=useRef(null);
+  const [files,allowFiles]=useState(false);
   const [available,setAvailable]=useState(false), [busy,setBusy]=useState(false);
   const [roster,setRoster]=useState(null), [rows,setRows]=useState([]), [error,setError]=useState('');
   const label=id=>users.find(u=>u.id===id)?.name || (id===user.id ? user.name : 'ID '+id);
@@ -24,7 +25,7 @@ function Panel({auth,user,users,room,members,title,close}) {
   useEffect(()=>{
     dialog.current.showModal();
     let live=true;
-    if(room) auth('/api/sealed/directory?room='+room).then(()=>{if(live)setAvailable(true);})
+    if(room) auth('/api/sealed/directory?room='+room).then(info=>{if(live){allowFiles(info.attachments_allowed===true);setAvailable(true);}})
       .catch(()=>{if(live)setError('Kanal terenkripsi tidak tersedia untuk percakapan ini.');});
     return ()=>{live=false;release.current?.();};
   },[]);
@@ -70,7 +71,7 @@ function Panel({auth,user,users,room,members,title,close}) {
   function send(e){
     e.preventDefault();
     const form=e.currentTarget;
-    const text=form.elements.body.value, file=form.elements.attachment.files[0];
+    const text=form.elements.body.value, file=form.elements.attachment?.files[0];
     if(!text.trim() && !file)return;
     task(async()=>{
       await channel.current.send(text,file);
@@ -89,10 +90,10 @@ function Panel({auth,user,users,room,members,title,close}) {
   }
   return <dialog className="sealed" ref={dialog} aria-label="Keamanan pesan" onCancel={close}>
     <header><strong>{title}</strong><button className="secondary" onClick={close}>Tutup</button></header>
-    <p>Chat biasa dan riwayat lama belum terenkripsi ujung ke ujung. Server dapat membaca isinya.</p>
+    <p>Isi chat biasa yang baru atau diedit disimpan terenkripsi di database. Server tetap dapat membacanya. Pesan lama belum tentu terenkripsi.</p>
     {available && <>
       <h3>Kanal terenkripsi</h3>
-      <p>Pesan dan lampiran yang dikirim dari panel ini dienkripsi di perangkat. Verifikasi perangkat setiap peserta sebelum mengirim.</p>
+      <p>Pesan dari panel ini dienkripsi ujung ke ujung di perangkat. Verifikasi perangkat setiap peserta sebelum mengirim.</p>
       {!roster ? <form onSubmit={unlock} autoComplete="off">
         <label>Frasa kunci lokal (minimal 16 karakter)<input name="passphrase" type="password" required minLength={16} autoComplete="new-password"/></label>
         <p>Simpan frasa secara aman. Kehilangan frasa atau data browser dapat menghilangkan akses riwayat. Reset akun tidak memulihkan kunci.</p>
@@ -116,12 +117,13 @@ function Panel({auth,user,users,room,members,title,close}) {
             {r.failed ? <p>Pesan tidak dapat diverifikasi atau dibuka.</p> : <>
               <small><LockKeyhole size={13}/> Pesan terverifikasi di perangkat</small>
               <p>{r.body}</p>
-              {r.file && <button className="secondary" disabled={busy} onClick={()=>download(r)}>Unduh · {r.file.name}</button>}
+              {r.file && !files && <small>Lampiran diblokir karena tidak dapat dipindai.</small>}
+              {r.file && files && <button className="secondary" disabled={busy} onClick={()=>download(r)}>Unduh · {r.file.name}</button>}
             </>}
           </article>)}</div>
           <form onSubmit={send}><textarea aria-label="Pesan kanal" name="body" placeholder="Tulis pesan" maxLength={4000} disabled={busy}/>
-            <input name="attachment" type="file" disabled={busy}/>
-            <small>Maksimal 10 MiB setelah enkripsi. Server tidak memindai isi file terenkripsi. Buka hanya file tepercaya.</small>
+            {files ? <><input name="attachment" type="file" disabled={busy}/>
+            <small>Maksimal 10 MiB setelah enkripsi. Server tidak memindai isi file terenkripsi. Buka hanya file tepercaya.</small></> : <small>Hanya teks. Antivirus server tidak dapat memeriksa lampiran terenkripsi.</small>}
             <button className="primary" disabled={busy}>Kirim di kanal terenkripsi</button>
           </form>
         </>}

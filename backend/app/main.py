@@ -19,7 +19,7 @@ import sqlite3, tempfile, struct
 from datetime import datetime, timezone
 from . import push as push_transport
 from . import enterprise as ent
-from . import cloud, storage
+from . import cloud, storage, chat_crypto, cloud_backup, compact_av
 from starlette.concurrency import run_in_threadpool
 from .security import GuardMiddleware, strong_password, login_accounts, login_ips, actions, fingerprint
 import logging
@@ -42,6 +42,7 @@ def local_secret():
     return value
 
 SECRET_KEY = local_secret()
+CHAT_KEYS = chat_crypto.keyring(SECRET_KEY, cloud.CLOUD)
 ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "admin@ppa.local").lower()
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 FRONTEND_ORIGIN = os.getenv("FRONTEND_ORIGIN", "http://localhost:5173")
@@ -71,7 +72,7 @@ class Message(Base):
     sender_id = Column(Integer, nullable=False)
     recipient_id = Column(Integer, nullable=True)  # null = room message
     room = Column(String(120), default="umum")
-    body = Column(Text, nullable=False)
+    body = Column(chat_crypto.ChatText(CHAT_KEYS, "messages"), nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 class Attachment(Base):
@@ -360,6 +361,14 @@ def seed_admin():
             db.commit()
     finally: db.close()
 
+@app.on_event("startup")
+def background_protection():
+    if compact_av.enabled():
+        import threading
+        threading.Thread(target=compact_av.worker,daemon=True).start()
+    cloud_backup.start(DATABASE_URL)
+
+
 RADAR_APK_SHA256 = "9fb4a34a1d55c362a3a8c44f9571639f4c35804cae5ab70fc62090d51b923afa"
 
 
@@ -374,7 +383,9 @@ def android_radar_download(user: User = Depends(current_user)):
 
 
 @app.get("/api/health")
-def health(): return {"status":"ok","service":"PPA CONNECT API","version":"3.0.2"}
+def health():
+    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.3",
+            "archive":cloud_backup.state,"file_checks":compact_av.ready() if compact_av.enabled() else None}
 
 @app.post("/api/auth/login")
 def login(data: LoginIn, request: Request, response: Response, db: Session = Depends(db_session)):
@@ -873,7 +884,7 @@ class GroupPost(Base):
     id = Column(Integer, primary_key=True)
     group_id = Column(Integer, ForeignKey('work_groups.id'), nullable=False, index=True)
     sender_id = Column(Integer, nullable=False)
-    body = Column(Text, nullable=False)
+    body = Column(chat_crypto.ChatText(CHAT_KEYS, "group_posts"), nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 class CompanyFile(Base):
     __tablename__ = 'company_files'

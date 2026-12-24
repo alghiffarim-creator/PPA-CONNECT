@@ -5,6 +5,7 @@ from urllib.parse import urlsplit, quote
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, Response
 from .cloud import CLOUD
+from . import antivirus, enterprise
 from sqlalchemy import (MetaData, Table, Column, String, Integer, LargeBinary,
                         CheckConstraint, select, func, text, create_engine)
 
@@ -151,11 +152,12 @@ def read_bytes(root,key):
 def response(root,key,request=None,filename=None,media_type='application/octet-stream',content_disposition_type='inline',headers=None):
     k=object_key(root,key);h=dict(headers or {})
     h.update({'X-Content-Type-Options':'nosniff','Cache-Control':'private, no-store','Content-Security-Policy':"default-src 'none'; sandbox"})
-    if not object_mode():
+    if not object_mode() and not antivirus.required():
         p=local_path(root,key)
         if not p.is_file():raise HTTPException(404,'File tidak ditemukan')
         return FileResponse(p,filename=filename,media_type=media_type,content_disposition_type=content_disposition_type,headers=h)
     data=read_bytes(root,key)
+    enterprise.scan_bytes(data)
     if filename:h['Content-Disposition']=content_disposition_type+"; filename*=UTF-8''"+quote(filename,safe='')
     h['Accept-Ranges']='bytes';status=200;n=len(data)
     # Files capped at 10 MB; single byte ranges support seeking, with no public URLs.

@@ -1,0 +1,19 @@
+[Unit]
+Description=Backup terenkripsi PostgreSQL PPA CONNECT
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=ppa-backup
+EnvironmentFile=/etc/ppa-backup.env
+ExecStart=/bin/bash /opt/ppa/ops/pg-backup.sh ${PPA_GPG_FINGERPRINT} /var/backups/ppa
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+StateDirectory=ppa-backup
+Environment=GNUPGHOME=/var/lib/ppa-backup/gnupg
+ReadWritePaths=/var/backups/ppa
+TimeoutStartSec=2h

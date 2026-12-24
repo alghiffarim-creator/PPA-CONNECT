@@ -1,6 +1,7 @@
 """V2.9 second-factor, browser sessions, and protected backup helpers."""
 import base64, hashlib, hmac, json, os, secrets, struct, time, tempfile, subprocess, shutil, io, zipfile
 from pathlib import Path
+from . import antivirus
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
@@ -94,12 +95,22 @@ def decrypt_backup(data, passphrase):
 
 
 def scanner_state():
+    if antivirus.compact_av.enabled():
+        return 'configured' if antivirus.compact_av.ready() else 'unavailable'
+    if os.getenv('PPA_CLAMD_HOST'):
+        try:
+            antivirus.check_database()
+            return 'configured'
+        except (ValueError, OSError, OverflowError):
+            return 'unavailable'
+    if antivirus.required() and not os.getenv('PPA_CLAMSCAN','').strip():
+        return 'unavailable'
     exe=os.getenv('PPA_CLAMSCAN','').strip()
     return 'off' if not exe else 'configured' if (Path(exe).is_file() or shutil.which(exe)) else 'unavailable'
 
 
 def scan_upload(data, ext):
-    """Structural checks plus optional fail-closed local ClamAV scanning."""
+    """Validate structure before submitting any bytes to ClamAV."""
     if ext == '.mp4' and data[4:8] != b'ftyp':
         raise HTTPException(400, 'Isi video tidak sesuai ekstensi.')
     if ext in ('.txt', '.csv') and (b'\0' in data or data.lstrip().lower().startswith((b'<html',b'<!doctype html',b'<script',b'<svg'))):
@@ -124,14 +135,23 @@ def scan_upload(data, ext):
                             or '/activex/' in low or 'vbaproject' in low or '/embeddings/' in low or low.endswith(('.exe','.dll','.js','.vbs','.bin','.ps1','.cmd','.bat','.lnk','.hta','.jar'))): raise ValueError()
         except (ValueError,zipfile.BadZipFile,RuntimeError):
             raise HTTPException(400,'Dokumen Office tidak valid atau berisi komponen yang diblokir')
+    scan_bytes(data)
+
+
+def scan_bytes(data):
+    if antivirus.compact_av.enabled():
+        return antivirus.compact_av.scan(data)
+    if not antivirus.required():
+        return
+    if os.getenv('PPA_CLAMD_HOST'):
+        return antivirus.scan(data)
     exe=os.getenv('PPA_CLAMSCAN','').strip()
-    if not exe:return
     if scanner_state()!='configured':raise HTTPException(503,'Pemindai file belum tersedia. Hubungi IT.')
-    fd,name=tempfile.mkstemp(suffix=ext)
+    fd,name=tempfile.mkstemp()
     try:
         with os.fdopen(fd,'wb') as f:f.write(data)
         try:
-            r=subprocess.run([exe,'--no-summary',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=45,check=False)
+            r=subprocess.run([exe,'--no-summary','--fail-if-cvd-older-than=7','--alert-encrypted=yes','--alert-exceeds-max=yes',name],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=45,check=False)
         except (OSError,subprocess.TimeoutExpired):raise HTTPException(503,'Pemindai file gagal. Upload dibatalkan.')
         if r.returncode==1:raise HTTPException(400,'File ditolak oleh pemindai keamanan')
         if r.returncode!=0:raise HTTPException(503,'Pemindai file gagal. Upload dibatalkan.')
