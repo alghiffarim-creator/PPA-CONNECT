@@ -90,7 +90,7 @@ function Panel({auth,user,users,room,members,title,close}) {
   }
   return <dialog className="sealed" ref={dialog} aria-label="Keamanan pesan" onCancel={close}>
     <header><strong>{title}</strong><button className="secondary" onClick={close}>Tutup</button></header>
-    <p>Isi chat biasa yang baru atau diedit disimpan terenkripsi di database. Server tetap dapat membacanya. Pesan lama belum tentu terenkripsi.</p>
+    <p>Chat biasa memakai enkripsi di database. Server tetap dapat membaca pesan. Untuk enkripsi ujung ke ujung, gunakan kanal khusus di chat pribadi atau grup.</p>
     {available && <>
       <h3>Kanal terenkripsi</h3>
       <p>Pesan dari panel ini dienkripsi ujung ke ujung di perangkat. Verifikasi perangkat setiap peserta sebelum mengirim.</p>

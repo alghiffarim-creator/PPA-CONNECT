@@ -1,94 +1,248 @@
-"""Private PostgreSQL snapshots. Only encrypted archives leave the app."""
+"""Streaming PostgreSQL + immutable private media, authenticated before publication."""
+import hashlib
+import json
 import logging
 import os
+import re
 import subprocess
+import sys
 import threading
 import time
 from datetime import datetime, timezone
-from cryptography.fernet import Fernet
-from . import storage
+from pathlib import Path
 
-PREFIX = 'private-db/v1/'
-LIMIT = 16 * 1024 * 1024
-state = 'disabled'
+from cryptography.fernet import Fernet
+from sqlalchemy import text
+
+from . import storage
+from .encrypt_history import migrate
+
+ROOT = 'private-db/v2/'
+INDEX = ROOT+'snapshots/'
+PARTS = ROOT+'parts/'
+CHUNK = 700_000
+state = history = media = 'disabled'
 log = logging.getLogger('uvicorn.error')
 
 
-def dump(url):
+def dump(url, snapshot_id):
     env = dict(PGHOST=url.host, PGPORT=str(url.port or 5432), PGDATABASE=url.database,
                PGUSER=url.username, PGPASSWORD=url.password, PGSSLMODE=url.query['sslmode'],
                PGCONNECT_TIMEOUT='10', PGOPTIONS='-c default_transaction_read_only=on',
                PATH=os.environ['PATH'])
     if url.query.get('sslrootcert'):
         env['PGSSLROOTCERT'] = url.query['sslrootcert']
-    with subprocess.Popen(['pg_dump','-Fc','-w','--lock-wait-timeout=10s'],
-                          env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
-        timer = threading.Timer(180, proc.kill)
+    args = ['pg_dump','-Fc','-w','--lock-wait-timeout=10s','--snapshot='+snapshot_id]
+    with subprocess.Popen(args,env=env,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL) as proc:
+        timer = threading.Timer(1800, proc.kill)
         timer.start()
         try:
-            data = proc.stdout.read(LIMIT + 1)
-            if len(data) > LIMIT or proc.wait() or not data.startswith(b'PGDMP'):
-                raise RuntimeError('dump')
-            return data
+            while data := proc.stdout.read(CHUNK):
+                yield data
+            if proc.wait():
+                raise RuntimeError('dump failed')
         finally:
             timer.cancel()
             if proc.poll() is None:
                 proc.kill()
 
 
-def verify(cipher, blob):
-    plain = cipher.decrypt(blob)
-    listing = subprocess.run(['pg_restore','--list'], input=plain, capture_output=True,
-                             timeout=60, check=True, env={'PATH':os.environ['PATH']}).stdout
-    if not all(b'TABLE DATA public '+name+b' ' in listing for name in (b'users',b'messages',b'attachments')):
-        raise RuntimeError('archive')
+def verify_dump(parts):
+    # Parse the complete custom archive, including its data streams, without executing SQL.
+    with subprocess.Popen(['pg_restore','--exit-on-error','--file=/dev/null'],stdin=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL,env={'PATH':os.environ['PATH']}) as proc:
+        try:
+            for data in parts:
+                proc.stdin.write(data)
+            proc.stdin.close()
+            if proc.wait(timeout=90):
+                raise RuntimeError('unreadable archive')
+        finally:
+            if proc.poll() is None:
+                proc.kill()
 
 
-def snapshot(url, cipher, client, now):
-    stamp = datetime.fromtimestamp(now, timezone.utc)
-    name = PREFIX + stamp.strftime('%Y%m%d') + ('-00' if stamp.hour < 12 else '-12') + '.dump.fernet'
-    bucket = storage.BUCKET
-    exists = client.list_objects_v2(Bucket=bucket, Prefix=name, MaxKeys=1)
-    if not any(item['Key']==name for item in exists.get('Contents', [])):
-        blob = cipher.encrypt(dump(url))
-        verify(cipher, blob)
-        client.put_object(Bucket=bucket, Key=name, Body=blob, ContentType='application/octet-stream')
-        del blob
-    response = client.get_object(Bucket=bucket, Key=name)
+def sources(conn):
+    rows = conn.execute(text("""
+        SELECT 'attachments/', storage_key FROM attachments
+        UNION ALL SELECT 'attachments/', file_key FROM sealed_events
+        UNION ALL SELECT 'company/', storage_key FROM company_files
+        UNION ALL SELECT 'news/', storage_key FROM workspace_news
+        UNION ALL SELECT 'moments/', storage_key FROM workspace_moments
+        UNION ALL SELECT 'profiles/', substr(avatar,8) FROM profile_extras WHERE avatar LIKE 'object:%'
+        UNION ALL SELECT 'profiles/', substr(cover,8) FROM profile_extras WHERE cover LIKE 'object:%'
+    """))
+    return sorted({prefix+key for prefix,key in rows if key})
+
+
+def compact(raw):
     try:
-        verify(cipher, response['Body'].read(2 * LIMIT))
-    finally:
-        response['Body'].close()
-    # Prune only this job's authenticated, expired archives after a verified copy.
-    for item in client.list_objects_v2(Bucket=bucket,Prefix=PREFIX).get('Contents', []):
-        key = item['Key']
-        if key != name and key.startswith(PREFIX) and key.endswith('.dump.fernet') and now-item['LastModified'].timestamp()>7*86400:
-            old = client.get_object(Bucket=bucket,Key=key)
-            try:
-                cipher.extract_timestamp(old['Body'].read(2 * LIMIT))
-            finally:
-                old['Body'].close()
-            client.delete_object(Bucket=bucket, Key=key)
+        result = subprocess.run([sys.executable,'-I',str(Path(__file__).with_name('photo_copy.py'))],
+                                input=raw,capture_output=True,timeout=15,env={},check=True)
+        return result.stdout
+    except (OSError,subprocess.SubprocessError):
+        return b''
 
 
-def worker(url):
-    global state
-    cipher = Fernet(os.environ['PPA_BACKUP_KEY'])
+def references(index):
+    yield from index['db']
+    for entry in index['files'].values():
+        yield from entry['original']
+        if entry.get('webp'):
+            yield entry['webp']
+
+
+class Archive:
+    def __init__(self, client, cipher):
+        self.s3 = client
+        self.cipher = cipher
+        self.bucket = storage.BUCKET
+
+    def listing(self, prefix):
+        for page in self.s3.get_paginator('list_objects_v2').paginate(Bucket=self.bucket,Prefix=prefix):
+            yield from page.get('Contents',[])
+
+    def get(self, name, limit):
+        body = self.s3.get_object(Bucket=self.bucket,Key=name)['Body']
+        try:
+            value = body.read(limit+1)
+            if not value or len(value)>limit:
+                raise ValueError('object size')
+            return value
+        finally:
+            body.close()
+
+    def put(self, name, data):
+        self.s3.put_object(Bucket=self.bucket, Key=name, Body=data, ContentType='application/octet-stream')
+
+    def part(self, data):
+        if not 0 < len(data) <= CHUNK:
+            raise ValueError('chunk size')
+        blob = self.cipher.encrypt(data)
+        digest = hashlib.sha256(blob).hexdigest()
+        self.put(PARTS+digest,blob)
+        return digest
+
+    def read(self, digest):
+        if not re.fullmatch('[0-9a-f]{64}',digest):
+            raise ValueError('invalid reference')
+        blob = self.get(PARTS+digest,999999)
+        if hashlib.sha256(blob).hexdigest()!=digest:
+            raise ValueError('incorrect part')
+        return self.cipher.decrypt(blob)
+
+    def manifest(self, name):
+        data = json.loads(self.cipher.decrypt(self.get(name,32*1024**2)))
+        if data['name']!=name or not data['db']:
+            raise ValueError('incorrect index')
+        return data
+
+    def file(self, key):
+        if not re.fullmatch(r'(attachments|company|news|moments|profiles)/[A-Za-z0-9][A-Za-z0-9._-]{0,79}',key):
+            raise ValueError('invalid media key')
+        raw = self.get(key,storage.LIMIT)
+        entry = {'original':[self.part(raw[i:i+CHUNK]) for i in range(0,len(raw),CHUNK)]}
+        if len(raw)>CHUNK and Path(key).suffix.lower() in ('.jpeg','.jpg','.webp','.png'):
+            small = compact(raw)
+            if small:
+                entry['webp'] = self.part(small)
+        return entry
+
+    def verify(self, index):
+        verify_dump(self.read(digest) for digest in index['db'])
+        for entry in index['files'].values():
+            for digest in entry['original']:
+                self.read(digest)
+            if entry.get('webp'):
+                self.read(entry['webp'])
+
+    def snapshot(self, engine, name):
+        names = sorted(item['Key'] for item in self.listing(INDEX))
+        if name in names:
+            self.verify(self.manifest(name))
+            return
+        previous = self.manifest(names[-1])['files'] if names else {}
+        with engine.connect().execution_options(isolation_level='REPEATABLE READ') as conn:
+            conn.execute(text('SET TRANSACTION READ ONLY'))
+            snap = conn.scalar(text('SELECT pg_export_snapshot()'))
+            keys = sources(conn)
+            db = [self.part(block) for block in dump(engine.url,snap)]
+        if not db:
+            raise RuntimeError('empty dump')
+        files = {key:previous.get(key) or self.file(key) for key in keys}
+        index = dict(name=name,db=db,files=files)
+        self.verify(index)
+        self.put(name,self.cipher.encrypt(json.dumps(index,separators=(',',':')).encode()))
+        if self.manifest(name)!=index:
+            raise ValueError('index verification failed')
+
+    def prune(self, now, current):
+        # The caller holds the database advisory lock. Keep all shared parts still in use.
+        live = set()
+        expired = []
+        for item in self.listing(INDEX):
+            key = item['Key']
+            index = self.manifest(key)
+            if key!=current and now-item['LastModified'].timestamp()>7*86400:
+                expired.append(key)
+            else:
+                live.update(references(index))
+        if not live:
+            return
+        for key in expired:
+            self.s3.delete_object(Bucket=self.bucket,Key=key)
+        for item in self.listing(PARTS):
+            digest = item['Key'][len(PARTS):]
+            if (re.fullmatch('[0-9a-f]{64}',digest) and digest not in live
+                    and now-item['LastModified'].timestamp()>7*86400):
+                self.s3.delete_object(Bucket=self.bucket,Key=item['Key'])
+        for item in self.listing('private-db/v1/'):
+            key = item['Key']
+            if re.fullmatch(r'private-db/v1/\d{8}-(00|12)\.dump\.fernet',key) and now-item['LastModified'].timestamp()>7*86400:
+                self.cipher.extract_timestamp(self.get(key,24*1024**2))
+                self.s3.delete_object(Bucket=self.bucket,Key=key)
+
+
+def run(engine,tables,archive,now,check_history=True):
+    global history,media,state
+    stamp = datetime.fromtimestamp(now, timezone.utc)
+    slot = INDEX+stamp.strftime('%Y%m%d')+('-00' if stamp.hour<12 else '-12')
+    with engine.begin() as guard:
+        if not guard.scalar(text('SELECT pg_try_advisory_xact_lock(774319028)')):
+            raise RuntimeError('backup already running')
+        if check_history:
+            history = 'checking'
+            if any(migrate(engine,tables).values()):
+                history = 'protecting'
+                archive.snapshot(engine,slot+'-before.fernet')
+                history = 'migrating'
+                migrate(engine,tables,True)
+                if any(migrate(engine,tables).values()):
+                    raise RuntimeError('history incomplete')
+            history = 'verified'
+        current = slot+'.fernet'
+        archive.snapshot(engine,current)
+        media = state = 'verified'
+        archive.prune(now,current)
+
+
+def worker(engine,tables):
+    global state,media
     while True:
         try:
-            start = time.time()
-            snapshot(url, cipher, storage.s3_client(), start)
-            state = 'verified'
-            log.info('PPA database archive verified')
-            time.sleep(max(1, (int(start // 43200)+1)*43200 - time.time()))
+            now = time.time()
+            archive = Archive(storage.s3_client(),Fernet(os.environ['PPA_BACKUP_KEY']))
+            run(engine,tables,archive,now,history!='verified')
+            log.info('PPA database and media archive verified')
+            time.sleep(max(1,(int(now//43200)+1)*43200-time.time()))
         except Exception as exc:
-            state = 'retry'
-            log.error('PPA backup failed (%s), retry in 15 minutes', type(exc).__name__)
+            state = media = 'retry'
+            log.error('PPA backup failed (%s), retry in 15 minutes',type(exc).__name__)
             time.sleep(900)
 
 
-def start(url):
-    global state
-    if os.getenv('PPA_BACKUP_KEY') and storage.S3_MODE and url.get_backend_name()=='postgresql':
-        state = 'pending'
-        threading.Thread(target=worker,args=(url,),daemon=True).start()
+def start(engine,tables):
+    global state,history,media
+    if os.getenv('PPA_BACKUP_KEY') and storage.S3_MODE and engine.url.get_backend_name()=='postgresql':
+        state = media = history = 'pending'
+        threading.Thread(target=worker,args=(engine,tables),daemon=True).start()

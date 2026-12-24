@@ -366,7 +366,7 @@ def background_protection():
     if compact_av.enabled():
         import threading
         threading.Thread(target=compact_av.worker,daemon=True).start()
-    cloud_backup.start(DATABASE_URL)
+    cloud_backup.start(engine,[Message.__table__,GroupPost.__table__])
 
 
 RADAR_APK_SHA256 = "9fb4a34a1d55c362a3a8c44f9571639f4c35804cae5ab70fc62090d51b923afa"
@@ -384,7 +384,7 @@ def android_radar_download(user: User = Depends(current_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.3",
+    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.4","history":cloud_backup.history,"media":cloud_backup.media,
             "archive":cloud_backup.state,"file_checks":compact_av.ready() if compact_av.enabled() else None}
 
 @app.post("/api/auth/login")
