@@ -1,6 +1,6 @@
 """Workspace API and authorization regression tests using the disposable fixture."""
 import base64, time, unittest, uuid
-from fastapi.testclient import TestClient
+from provisioned import TestClient
 from test_messaging import app
 from app import main, social
 

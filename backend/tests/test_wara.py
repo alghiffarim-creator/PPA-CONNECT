@@ -4,7 +4,7 @@ from unittest.mock import patch
 from base64 import b64decode
 from xml.etree import ElementTree
 
-from fastapi.testclient import TestClient
+from provisioned import TestClient
 from test_messaging import app
 
 PLAN = '/api/admin/field/wara-preview/plan'

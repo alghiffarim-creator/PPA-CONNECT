@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 from test_messaging import app
 from app import main, push
-from fastapi.testclient import TestClient
+from provisioned import TestClient
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 

@@ -226,8 +226,9 @@ def enforce_limit(bucket, key, limit, window):
     retry = bucket.take(key, limit, window)
     if retry: raise HTTPException(429, "Terlalu banyak percobaan. Coba lagi nanti.", headers={"Retry-After": str(retry)})
 
-def make_token(user: User, session_id: Optional[str] = None) -> str:
+def make_token(user: User, session_id: Optional[str] = None, verified=False) -> str:
     payload = {"sub": user.id, "role": user.role, "exp": int(time.time()) + 60*60*12}
+    if verified: payload["verified"] = True
     if session_id: payload["sid"] = session_id
     body = base64.urlsafe_b64encode(json.dumps(payload).encode()).decode().rstrip("=")
     sig = hmac.new(SECRET_KEY.encode(), body.encode(), hashlib.sha256).digest()
@@ -251,18 +252,41 @@ def valid_session(db, uid, sid):
 def audit(db, uid, action, target=""):
     db.add(AuditEvent(actor_id=uid,action=action,target=str(target)[:150],created=int(time.time())))
 
-def current_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(session_credentials), db: Session = Depends(db_session)):
+def session_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(session_credentials), db: Session = Depends(db_session)):
     if not creds: raise HTTPException(401, "Silakan login")
     payload = decode_token(creds.credentials)
     user = db.get(User, int(payload["sub"]))
     if not user or not user.active or not valid_session(db, user.id, payload.get("sid")): raise HTTPException(401, "Akun atau sesi tidak aktif")
     return user
 
+def current_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(session_credentials), db: Session = Depends(db_session)):
+    user = session_user(creds, db)
+    if session_guard.locked(db, decode_token(creds.credentials)["sid"]):
+        raise HTTPException(423, "Layar terkunci.")
+    return user
+
 def admin_only(user: User = Depends(current_user)):
     if user.role != "admin": raise HTTPException(403, "Khusus administrator")
     return user
 
+def account_admin(user=Depends(admin_only), creds=Depends(session_credentials)):
+    if cloud.CLOUD and not decode_token(creds.credentials).get("verified"):
+        raise HTTPException(403, "Untuk mengelola akun, masuk kembali dengan passkey atau password dan 2FA. Daftarkan di Pengaturan jika belum tersedia.")
+    return user
+
+
+class TemporaryPassword(Base):
+    __tablename__ = "temporary_passwords"
+    uid = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    expires = Column(Integer, nullable=False)
+
+
+def mark_temporary(db, uid):
+    db.merge(TemporaryPassword(uid=uid, expires=int(time.time()) + 86400))
+
+
 class LoginIn(BaseModel):
+    new_password: str = ""
     email: str
     password: str
     otp: str = ""
@@ -365,10 +389,23 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
     account_key = fingerprint(SECRET_KEY, email[:190])
     enforce_limit(login_accounts, account_key, 5, 300)
     user = db.query(User).filter(User.email == email).first() if len(email) <= 190 else None
-    valid = verify_password(data.password, user.password_hash if user else DUMMY_HASH)
+    original_hash = user.password_hash if user else DUMMY_HASH
+    valid = verify_password(data.password, original_hash)
     if not user or not user.active or not valid:
         audit(db, 0, 'login_failed', account_key); db.commit()
         raise HTTPException(401, "Email atau password salah")
+    user = db.query(User).filter_by(id=user.id, active=True, password_hash=original_hash).populate_existing().with_for_update().first()
+    if not user:
+        raise HTTPException(401, "Email atau password salah")
+    temporary = db.get(TemporaryPassword, user.id)
+    if temporary:
+        if temporary.expires <= time.time():
+            raise HTTPException(403, "Password sementara kedaluwarsa. Minta reset kepada admin.")
+        if not data.new_password:
+            raise HTTPException(409, "Ganti password sementara melalui website sebelum masuk.")
+        require_strong_password(data.new_password)
+        if data.password == data.new_password:
+            raise HTTPException(400, "Pilih password baru yang berbeda.")
     mfa=db.get(AccountMFA,user.id)
     if mfa and mfa.secret:
         if not data.otp.strip():raise HTTPException(428,'Masukkan kode Authenticator atau recovery code.')
@@ -376,17 +413,21 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
             audit(db,user.id,'mfa_failed',user.id);db.commit()
             raise HTTPException(401,'Kode verifikasi tidak valid atau telah digunakan.')
     login_accounts.clear(account_key)
-    if os.getenv("PPA_REHASH_ON_LOGIN", "1") == "1" and not user.password_hash.startswith(ARGON_PREFIX):
+    if temporary:
+        user.password_hash = hash_password(data.new_password)
+        db.delete(temporary)
+        audit(db, user.id, "temporary_password_changed", user.id)
+    elif os.getenv("PPA_REHASH_ON_LOGIN", "1") == "1" and not user.password_hash.startswith(ARGON_PREFIX):
         upgraded = hash_password(data.password)
         changed = db.query(User).filter_by(id=user.id, password_hash=user.password_hash).update(
             {"password_hash": upgraded}, synchronize_session=False)
         if changed != 1:
             raise HTTPException(409, "Silakan ulangi login.")
         audit(db, user.id, "password_hash_upgrade", user.id)
-    return issue_session(db, user, request, response, data.browser, data.offer_passkey)
+    return issue_session(db, user, request, response, data.browser, data.offer_passkey, verified=bool(mfa and mfa.secret))
 
 
-def issue_session(db, user, request, response, browser, offer_passkey=False):
+def issue_session(db, user, request, response, browser, offer_passkey=False, verified=False):
     if browser and request.cookies.get(ent.COOKIE):
         try:
             previous=decode_token(request.cookies[ent.COOKIE]);old=db.get(LoginSession,previous.get('sid'))
@@ -395,11 +436,11 @@ def issue_session(db, user, request, response, browser, offer_passkey=False):
     sid=secrets.token_hex(24); now=int(time.time())
     db.add(LoginSession(id=sid,user_id=user.id,device=request.headers.get('user-agent','Unknown')[:250],created=now,expires=now+43200))
     audit(db,user.id,'login',user.id);db.commit()
-    token=make_token(user,sid)
+    token=make_token(user,sid,verified)
     if browser:
         response.set_cookie(ent.COOKIE,token,max_age=43200,path='/',secure=True,httponly=True,samesite='strict')
         result = {'user': user_dict(user), 'session': 'cookie'}
-        if offer_passkey:
+        if offer_passkey and (verified or not passkeys.needs_trusted_session(db, user)):
             # Only a just-completed password login (including MFA, if enabled).
             try:
                 binding = ('register', passkeys.origin(request), user.id, sid)
@@ -411,12 +452,18 @@ def issue_session(db, user, request, response, browser, offer_passkey=False):
     return {"access_token":token,"token_type":"bearer","user":user_dict(user)}
 
 @app.get("/api/auth/me")
-def me(user: User = Depends(current_user)): return user_dict(user)
+def me(user: User = Depends(session_user), db: Session = Depends(db_session), creds=Depends(session_credentials)):
+    if session_guard.locked(db, decode_token(creds.credentials)["sid"]):
+        return {"locked": True, "id": user.id}
+    return user_dict(user)
 
 @app.post("/api/auth/change-password")
 def change_password(data: PasswordIn, creds: HTTPAuthorizationCredentials = Depends(session_credentials), db: Session = Depends(db_session), user: User = Depends(current_user)):
     enforce_limit(actions, (user.id, "password_change"), 5, 300)
+    passkeys.check_enrollment(db, user, creds.credentials)
     require_strong_password(data.new_password)
+    if data.current_password == data.new_password:
+        raise HTTPException(400, "Password baru harus berbeda.")
     reauthenticate(db,user,data.current_password,data.otp,"password_change")
     user.password_hash = hash_password(data.new_password); sid=decode_token(creds.credentials).get("sid"); db.query(LoginSession).filter(LoginSession.user_id==user.id,LoginSession.id!=sid).update({"revoked":True}); audit(db,user.id,"password_change",user.id); db.commit()
     return {"message":"Password berhasil diubah"}
@@ -426,7 +473,7 @@ def list_users(db: Session = Depends(db_session), user: User = Depends(current_u
     return [user_dict(u) for u in db.query(User).filter(User.active == True).order_by(User.name).all()]
 
 @app.post("/api/admin/users")
-def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = Depends(admin_only)):
+def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = Depends(account_admin)):
     enforce_limit(actions, (admin.id, "create_user"), 30, 60)
     require_strong_password(data.password)
     if not data.name.strip() or len(data.name)>120 or not data.department.strip() or len(data.department)>100: raise HTTPException(400, "Nama/departemen tidak valid")
@@ -435,11 +482,11 @@ def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = D
     if db.query(User).filter(User.email == email).first(): raise HTTPException(409, "Email sudah terdaftar")
     if data.role not in ("staff", "department_admin", "admin"): raise HTTPException(400, "Role tidak valid")
     u = User(name=data.name, email=email, password_hash=hash_password(data.password), department=data.department, role=data.role)
-    db.add(u); db.flush(); audit(db,admin.id,"user_create",u.id); db.commit(); db.refresh(u)
+    db.add(u); db.flush(); mark_temporary(db, u.id); audit(db,admin.id,"user_create",u.id); db.commit(); db.refresh(u)
     return user_dict(u)
 
 @app.patch("/api/admin/users/{user_id}/deactivate")
-def deactivate_user(user_id: int, db: Session = Depends(db_session), admin: User = Depends(admin_only)):
+def deactivate_user(user_id: int, db: Session = Depends(db_session), admin: User = Depends(account_admin)):
     u = db.get(User, user_id)
     if not u: raise HTTPException(404, "Pengguna tidak ditemukan")
     if u.id == admin.id: raise HTTPException(400, "Admin tidak dapat menonaktifkan akunnya sendiri")
@@ -584,7 +631,11 @@ def active_sessions(db, ids):
 
 def socket_sessions(ids):
     with SessionLocal() as db:
-        return active_sessions(db, ids)
+        sessions = active_sessions(db, ids)
+        for (sid,) in db.query(session_guard.ScreenLock.sid).filter(
+                session_guard.ScreenLock.sid.in_(ids), session_guard.ScreenLock.due <= time.time()):
+            sessions.pop(sid, None)
+        return sessions
 
 async def broadcast(event):
     targets = None if event["recipient_id"] is None else {event["sender_id"], event["recipient_id"]}
@@ -732,6 +783,8 @@ def socket_packet(uid, payload, data):
         user = db.get(User, uid)
         if not user or not user.active or payload["exp"] <= time.time() or not valid_session(db,uid,payload.get("sid")):
             raise HTTPException(401, "Akun tidak aktif")
+        if session_guard.locked(db, payload["sid"]):
+            raise HTTPException(423, "Layar terkunci.")
         name = user.name
         if data.get("type") == "typing":
             target = data.get("recipient_id")
@@ -1109,7 +1162,7 @@ def profile_update(data:ProfileIn,db:Session=Depends(db_session),user:User=Depen
     return {**user_dict(user),'cover':profile_url(user.id,'cover',p.cover)}
 
 @app.post('/api/auth/logout')
-def end_session(response:Response,creds:HTTPAuthorizationCredentials=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(current_user)):
+def end_session(response:Response,creds:HTTPAuthorizationCredentials=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(session_user)):
     sid=decode_token(creds.credentials).get('sid');r=db.get(LoginSession,sid) if sid else None
     if r:r.revoked=True
     db.query(PushDevice).filter_by(session_id=sid,user_id=user.id).delete()
@@ -1123,10 +1176,10 @@ class AdminUpdate(BaseModel):
 class ResetIn(BaseModel):
     password: str
 @app.get('/api/admin/accounts')
-def admin_accounts(db:Session=Depends(db_session),admin:User=Depends(admin_only)):
+def admin_accounts(db:Session=Depends(db_session),admin:User=Depends(account_admin)):
     return [user_dict(u) for u in db.query(User).order_by(User.name).all()]
 @app.put('/api/admin/accounts/{uid}')
-def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:User=Depends(admin_only)):
+def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
     u=db.get(User,uid)
     if not u:raise HTTPException(404,'Akun tidak ditemukan')
     if not data.name.strip() or len(data.name)>120 or not data.department.strip() or len(data.department)>100 or data.role not in ('admin','staff','department_admin'):raise HTTPException(400,'Data akun tidak valid')
@@ -1137,29 +1190,32 @@ def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:U
     if changed_access:db.query(LoginSession).filter_by(user_id=uid).update({'revoked':True})
     audit(db,admin.id,'user_update',uid);db.commit();return user_dict(u)
 @app.post('/api/admin/accounts/{uid}/reset-password')
-def admin_reset(uid:int,data:ResetIn,db:Session=Depends(db_session),admin:User=Depends(admin_only)):
+def admin_reset(uid:int,data:ResetIn,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
     u=db.get(User,uid)
     if not u:raise HTTPException(404,'Akun tidak ditemukan')
     if uid==admin.id:raise HTTPException(400,'Gunakan ubah password untuk akun sendiri')
     enforce_limit(actions, (admin.id, 'reset_password'), 10, 300)
     require_strong_password(data.password)
     passkeys.revoke_all(db, uid)
+    if verify_password(data.password, u.password_hash):
+        raise HTTPException(400, "Password sementara harus berbeda.")
+    mark_temporary(db, uid)
     u.password_hash=hash_password(data.password);db.query(LoginSession).filter_by(user_id=uid).update({'revoked':True});audit(db,admin.id,'password_reset',uid);db.commit();return {'ok':True}
 @app.get('/api/admin/sessions')
-def admin_sessions(db:Session=Depends(db_session),admin:User=Depends(admin_only)):
+def admin_sessions(db:Session=Depends(db_session),admin:User=Depends(account_admin)):
     rows=db.query(LoginSession).filter(LoginSession.expires>int(time.time()),LoginSession.revoked==False).order_by(LoginSession.created.desc()).limit(200).all()
     return [{'id':r.id,'user_id':r.user_id,'name':(db.get(User,r.user_id).name if db.get(User,r.user_id) else 'Pengguna'),'device':r.device,'created':r.created,'expires':r.expires} for r in rows]
 @app.delete('/api/admin/sessions/{sid}')
-def admin_revoke(sid:str,db:Session=Depends(db_session),admin:User=Depends(admin_only)):
+def admin_revoke(sid:str,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
     row=db.get(LoginSession,sid)
     if not row:raise HTTPException(404,'Sesi tidak ditemukan')
     if row.user_id==admin.id:raise HTTPException(400,'Keluar melalui menu profil untuk sesi sendiri')
     row.revoked=True;audit(db,admin.id,'session_revoke',row.user_id);db.commit();return {'ok':True}
 @app.get('/api/admin/audit')
-def admin_audit(db:Session=Depends(db_session),admin:User=Depends(admin_only)):
+def admin_audit(db:Session=Depends(db_session),admin:User=Depends(account_admin)):
     return [{'id':r.id,'actor_id':r.actor_id,'action':r.action,'target':r.target,'created':r.created} for r in db.query(AuditEvent).order_by(AuditEvent.id.desc()).limit(200).all()]
 @app.get('/api/admin/backup')
-def old_backup(admin:User=Depends(admin_only)):
+def old_backup(admin:User=Depends(account_admin)):
     raise HTTPException(410,'Gunakan backup terenkripsi V2.9.')
 
 class BackupIn(BaseModel):
@@ -1168,7 +1224,7 @@ class BackupIn(BaseModel):
     otp:str=''
 
 @app.post('/api/admin/backup')
-def admin_backup(data:BackupIn,db:Session=Depends(db_session),admin:User=Depends(admin_only)):
+def admin_backup(data:BackupIn,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
     if engine.dialect.name!='sqlite':raise HTTPException(400,'Backup PostgreSQL dikelola melalui penyedia database; unduh snapshot SQLite hanya pada mode lokal.')
     reauthenticate(db,admin,data.password,data.otp,'backup')
     require_strong_password(data.passphrase)
@@ -1310,8 +1366,8 @@ def push_test(data:PushEndpointIn,creds:HTTPAuthorizationCredentials=Depends(ses
     return {'ok':True,'status':'accepted'}
 
 @app.get('/api/security/status')
-def security_status(db:Session=Depends(db_session),user:User=Depends(current_user)):
-    return {"version":"3.0.2", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
+def security_status(db:Session=Depends(db_session),user:User=Depends(current_user),creds=Depends(session_credentials)):
+    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.2", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
             "login_window_seconds":300, "push_library":push_transport.transport_available(),
             "legacy_password_hash":not user.password_hash.startswith(ARGON_PREFIX)}
 
@@ -1330,9 +1386,14 @@ def consume_factor(db,mfa,code,allow_recovery=True):
 
 def reauthenticate(db,user,password,otp,action):
     enforce_limit(actions,(user.id,'sensitive'),5,300)
-    if not verify_password(password,user.password_hash):raise HTTPException(400,'Password saat ini salah.')
-    row=db.get(AccountMFA,user.id)
-    if row and row.secret and not consume_factor(db,row,otp):raise HTTPException(400,'Kode verifikasi tidak valid atau telah digunakan.')
+    valid = verify_password(password, user.password_hash)
+    row = db.get(AccountMFA, user.id)
+    if not valid or (row and row.secret and not consume_factor(db, row, otp)):
+        audit(db, user.id, "reauth_failed", action)
+        db.commit()
+        raise HTTPException(400, "Password atau kode verifikasi tidak valid.")
+    # Successful proofs must not lock a legitimate user out of later checks.
+    actions.clear((user.id, 'sensitive'))
     # Persist one-time factor consumption even if subsequent operation fails.
     db.commit()
 
@@ -1341,7 +1402,8 @@ class MfaIn(BaseModel):
     otp:str=''
 
 @app.post('/api/security/mfa/setup')
-def mfa_setup(data:MfaIn,db:Session=Depends(db_session),user:User=Depends(current_user)):
+def mfa_setup(data:MfaIn,creds=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(current_user)):
+    passkeys.check_enrollment(db, user, creds.credentials)
     enforce_limit(actions,(user.id,'mfa_setup'),5,300)
     if not verify_password(data.password,user.password_hash):raise HTTPException(400,'Password saat ini salah.')
     row=db.get(AccountMFA,user.id)
@@ -1352,6 +1414,7 @@ def mfa_setup(data:MfaIn,db:Session=Depends(db_session),user:User=Depends(curren
 
 @app.post('/api/security/mfa/confirm')
 def mfa_confirm(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(current_user)):
+    passkeys.check_enrollment(db, user, creds.credentials)
     enforce_limit(actions,(user.id,'mfa_confirm'),5,300)
     if not verify_password(data.password,user.password_hash):raise HTTPException(400,'Password saat ini salah.')
     row=db.get(AccountMFA,user.id)
@@ -1367,6 +1430,9 @@ def mfa_confirm(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_cr
 @app.post('/api/security/mfa/disable')
 def mfa_disable(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(current_user)):
     row=db.get(AccountMFA,user.id)
+    if cloud.CLOUD and user.role in ("admin", "department_admin"):
+        if not passkeys.keys(db, user.id) or not decode_token(creds.credentials).get("verified"):
+            raise HTTPException(403, "Daftarkan passkey dan login ulang sebelum mengganti 2FA.")
     if not row or not row.secret:raise HTTPException(400,'2FA belum aktif.')
     reauthenticate(db,user,data.password,data.otp,'mfa_disable')
     row=db.get(AccountMFA,user.id);row.secret='';row.pending='';row.pending_until=0;row.last_step=-1;row.recovery='[]'
@@ -1404,6 +1470,7 @@ from . import radar
 from . import radius
 from . import sealed
 from . import passkeys
+from . import session_guard
 
 # Same-origin production SPA (no dev server, no source files, API/WS registered first).
 if cloud.CLOUD:

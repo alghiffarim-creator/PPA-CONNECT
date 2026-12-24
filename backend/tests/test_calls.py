@@ -3,7 +3,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 
-from fastapi.testclient import TestClient
+from provisioned import TestClient
 from test_messaging import app
 from app.calls import CallLink, CallSeat
 from app.main import SessionLocal, CallRecord

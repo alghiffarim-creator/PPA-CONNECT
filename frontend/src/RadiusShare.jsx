@@ -5,7 +5,7 @@ import {indoorFilter} from './waraGeometry';
 
 const endpoint = '/api/field/me/radius';
 
-export function RadiusShare({auth, home, userId}) {
+export function RadiusShare({auth, home, userId, onSharing}) {
   const storageKey = 'wara.web.10.2.' + userId;
   function save(run) {
     if (!run?.key) return;
@@ -37,6 +37,13 @@ export function RadiusShare({auth, home, userId}) {
   useEffect(() => {
     if (home) refreshNow.current?.();
   }, [home]);
+
+  useEffect(()=>{
+    onSharing?.(sharing)
+    const halt=()=>stop('Berbagi dihentikan.')
+    window.addEventListener('ppa-stop-sharing',halt)
+    return ()=>window.removeEventListener('ppa-stop-sharing',halt)
+  },[sharing,onSharing])
 
   function stop(reason) {
     const run = session.current;

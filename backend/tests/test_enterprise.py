@@ -1,7 +1,7 @@
 """V2.9 integration tests: no production data, no external scanner/push required."""
 import base64, time, uuid, unittest, os
 from unittest.mock import patch
-from fastapi.testclient import TestClient
+from provisioned import TestClient
 from starlette.websockets import WebSocketDisconnect
 from test_messaging import app
 from app import main, enterprise as ent

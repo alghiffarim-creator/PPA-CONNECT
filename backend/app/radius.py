@@ -11,7 +11,7 @@ from fastapi import Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from .main import current_user, db_session, decode_token, session_credentials, valid_session
+from .main import session_user, current_user, db_session, decode_token, session_credentials, valid_session
 from . import radar, site_projection, wara
 from .radar import FieldShift, SITE, app, shift_status
 
@@ -126,7 +126,7 @@ def window(shift, now):
     return (end - now).total_seconds()
 
 
-def my_shift(user=Depends(current_user), db: Session = Depends(db_session)):
+def my_shift(user=Depends(session_user), db: Session = Depends(db_session)):
     return db.query(FieldShift).filter_by(site=SITE, user_id=user.id, day=radar.site_now().date()).first()
 
 
@@ -191,7 +191,7 @@ def check_window(data, shift, now=None):
 
 
 @app.post(PATH + "/start")
-async def start(data: Begin, shift=Depends(my_shift), creds=Depends(session_credentials)):
+async def start(data: Begin, unlocked=Depends(current_user), shift=Depends(my_shift), creds=Depends(session_credentials)):
     now = radar.site_now()
     seconds = check_window(data, shift, now)
     delay = min(seconds, TTL)
@@ -316,7 +316,7 @@ def request_check(data: RequestCheck, admin=Depends(radar.site_admin), db=Depend
 
 
 @app.post(PATH + "/reply")
-async def reply(data: Reply, shift=Depends(my_shift), creds=Depends(session_credentials)):
+async def reply(data: Reply, unlocked=Depends(current_user), shift=Depends(my_shift), creds=Depends(session_credentials)):
     check_window(data, shift)
     with _lock:
         record = _active.get((shift.id, shift.user_id))
@@ -330,7 +330,7 @@ async def reply(data: Reply, shift=Depends(my_shift), creds=Depends(session_cred
 
 
 @app.post(PATH + "/stop")
-async def stop(data: Stop, user=Depends(current_user)):
+async def stop(data: Stop, user=Depends(session_user)):
     key = (data.shift, user.id)
     with _lock:
         old = _active.get(key)

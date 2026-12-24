@@ -100,6 +100,10 @@ def scanner_state():
 
 def scan_upload(data, ext):
     """Structural checks plus optional fail-closed local ClamAV scanning."""
+    if ext == '.mp4' and data[4:8] != b'ftyp':
+        raise HTTPException(400, 'Isi video tidak sesuai ekstensi.')
+    if ext in ('.txt', '.csv') and (b'\0' in data or data.lstrip().lower().startswith((b'<html',b'<!doctype html',b'<script',b'<svg'))):
+        raise HTTPException(400, 'Berkas teks berisi data biner atau markup aktif.')
     # Disallow executables disguised by extension and legacy Office macros in new uploads.
     if data.startswith((b'MZ',b'\x7fELF',b'#!')):
         raise HTTPException(400,'Isi file tidak diizinkan')
@@ -112,10 +116,12 @@ def scan_upload(data, ext):
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 rows=z.infolist(); names={r.filename for r in rows}
                 expected={'.docx':'word/document.xml','.xlsx':'xl/workbook.xml','.pptx':'ppt/presentation.xml'}[ext]
-                if len(rows)>2000 or sum(r.file_size for r in rows)>64*1024*1024 or '[Content_Types].xml' not in names or expected not in names: raise ValueError()
+                if len(names) != len(rows) or len(rows)>2000 or sum(r.file_size for r in rows)>64*1024*1024 or '[Content_Types].xml' not in names or expected not in names: raise ValueError()
                 for r in rows:
                     low=r.filename.lower();parts=low.replace('\\','/').split('/')
-                    if '..' in parts or low.startswith('/') or r.flag_bits&1 or 'vbaproject' in low or '/embeddings/' in low or low.endswith(('.exe','.dll','.js','.vbs','.bin')): raise ValueError()
+                    if ('..' in parts or low.startswith('/') or ':' in low or r.flag_bits&1
+                            or low.startswith(('word/embeddings/', 'xl/embeddings/', 'ppt/embeddings/'))
+                            or '/activex/' in low or 'vbaproject' in low or '/embeddings/' in low or low.endswith(('.exe','.dll','.js','.vbs','.bin','.ps1','.cmd','.bat','.lnk','.hta','.jar'))): raise ValueError()
         except (ValueError,zipfile.BadZipFile,RuntimeError):
             raise HTTPException(400,'Dokumen Office tidak valid atau berisi komponen yang diblokir')
     exe=os.getenv('PPA_CLAMSCAN','').strip()

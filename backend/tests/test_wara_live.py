@@ -3,9 +3,9 @@ import os
 import time
 import unittest
 from unittest.mock import patch
-from fastapi.testclient import TestClient
+from provisioned import TestClient
 from test_messaging import app
-from app import radar, radius, wara
+from app import radar, radius, wara, main, session_guard
 
 class Compound(unittest.TestCase):
     def test_live_compound(self):
@@ -47,7 +47,18 @@ class Compound(unittest.TestCase):
             sample(1,xy,0).raise_for_status()
             self.assertNotIn("position",status())
             self.assertEqual(status()["share_state"],"waiting")
+            # A server-side screen lock protects chat while the existing share continues.
+            session = main.decode_token(staff['Authorization'].split()[1])['sid']
+            with main.SessionLocal() as db:
+                db.add(session_guard.ScreenLock(sid=session, due=1, expires=int(time.time())+300))
+                db.commit()
+            self.assertEqual(c.get('/api/messages',headers=staff).status_code,423)
+            self.assertEqual(send('start',precise=True,version=plan['version'],scope='compound-v2',
+                                  accepted_policy=plan['policy']).status_code,423)
             sample(2,xy,11).raise_for_status()
+            with main.SessionLocal() as db:
+                db.delete(db.get(session_guard.ScreenLock,session))
+                db.commit()
             self.assertEqual(status()["position"]["x"],660)
             self.assertEqual(status()["share_state"],"visible")
             with patch.object(radius,"monotonic",return_value=t+57):

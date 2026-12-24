@@ -82,6 +82,16 @@ def finish(request, response, binding):
     return state[2:]
 
 
+def needs_trusted_session(db, user):
+    return (core.cloud.CLOUD and user.role in ("admin", "department_admin")
+            and db.query(Passkey.id).filter_by(uid=user.id).first() is not None)
+
+
+def check_enrollment(db, user, token):
+    if needs_trusted_session(db, user) and not core.decode_token(token).get("verified"):
+        raise HTTPException(403, "Masuk kembali dengan passkey yang terdaftar atau password dan 2FA.")
+
+
 def registration_binding(request, user):
     token = request.cookies.get(core.ent.COOKIE)
     if not token or request.headers.get("authorization"):
@@ -102,6 +112,7 @@ def listing(db: Session = Depends(core.db_session), user=Depends(core.current_us
 def register(data: core.MfaIn, request: Request, response: Response,
              db: Session = Depends(core.db_session), user=Depends(core.current_user)):
     binding = registration_binding(request, user)
+    check_enrollment(db, user, request.cookies[core.ent.COOKIE])
     core.reauthenticate(db, user, data.password, data.otp, "passkey_add")
     return prepare_registration(db, user, response, binding)
 
@@ -146,6 +157,7 @@ def verify(payload, site, challenge, key=None):
 def confirm(payload: dict, request: Request, response: Response,
             db: Session = Depends(core.db_session), user=Depends(core.current_user)):
     binding = registration_binding(request, user)
+    check_enrollment(db, user, request.cookies[core.ent.COOKIE])
     challenge, handle = finish(request, response, binding)
     result = verify(payload, binding[1], challenge)
     db.query(core.User).filter_by(id=user.id).with_for_update().one()
@@ -167,6 +179,7 @@ def confirm(payload: dict, request: Request, response: Response,
 def remove(kid: int, data: core.MfaIn, request: Request,
            db: Session = Depends(core.db_session), user=Depends(core.current_user)):
     binding = registration_binding(request, user)
+    check_enrollment(db, user, request.cookies[core.ent.COOKIE])
     core.reauthenticate(db, user, data.password, data.otp, "passkey_remove")
     if not db.query(Passkey).filter_by(uid=user.id, id=kid).delete():
         raise HTTPException(404, "Passkey tidak ditemukan.")
@@ -206,4 +219,4 @@ def authenticate(payload: dict, request: Request, response: Response, db: Sessio
         raise
     key.counter = result.new_sign_count
     core.audit(db, uid, "passkey_login", uid)
-    return core.issue_session(db, user, request, response, True)
+    return core.issue_session(db, user, request, response, True, verified=True)

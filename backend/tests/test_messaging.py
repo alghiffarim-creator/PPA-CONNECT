@@ -1,7 +1,7 @@
 """Local integration tests, using a disposable SQLite database and files."""
 import os, tempfile, unittest
 from pathlib import Path
-from fastapi.testclient import TestClient
+from provisioned import TestClient
 
 TMP = tempfile.TemporaryDirectory()
 os.environ['DATABASE_URL'] = 'sqlite:///' + str(Path(TMP.name) / 'test.db')

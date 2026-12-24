@@ -1,6 +1,6 @@
 import unittest
 from test_messaging import app
-from fastapi.testclient import TestClient
+from provisioned import TestClient
 
 class WorkspaceTest(unittest.TestCase):
     def test_group_company_call(self):

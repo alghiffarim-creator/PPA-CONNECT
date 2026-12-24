@@ -9,7 +9,8 @@ from fastapi.staticfiles import StaticFiles
 with TestClient(app) as c:
  h={'Authorization':'Bearer '+c.post('/api/auth/login',json=dict(email='admin@ppa.local',password='TestOnlyAdmin123!')).json()['access_token']}
  for i in range(2,5):
-  assert c.post('/api/admin/users',headers=h,json=dict(name='Test '+str(i),email=f'user{i}@ppa.local',password='TestOnlyStaff123!')).status_code==200
+  assert c.post('/api/admin/users',headers=h,json=dict(name='Test '+str(i),email=f'user{i}@ppa.local',password='TemporaryStaff123!')).status_code==200
+  assert c.post('/api/auth/login',json=dict(email=f'user{i}@ppa.local',password='TemporaryStaff123!',new_password='TestOnlyStaff123!')).status_code==200
  assert c.post('/api/groups',headers=h,json=dict(name='Test',member_ids=[2,3])).status_code==200
 app.mount('/test',StaticFiles(directory=os.environ['PPA_TEST_DIST'],html=True))
 app.mount('/',StaticFiles(directory=root/'frontend/dist',html=True))

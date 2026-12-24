@@ -3,7 +3,7 @@ import unittest, sqlite3, tempfile
 from contextlib import closing
 from pathlib import Path
 from test_messaging import app
-from fastapi.testclient import TestClient
+from provisioned import TestClient
 
 class PremiumTest(unittest.TestCase):
     def test_message_profile_sessions(self):
@@ -72,5 +72,9 @@ class PremiumTest(unittest.TestCase):
             b,bh=login('prem_b@ppa.local','TestOnlyStaff123!')
             sessions=c.get('/api/admin/sessions',headers=ah).json();sid=next(s['id'] for s in sessions if s['user_id']==b);self.assertEqual(c.delete('/api/admin/sessions/'+sid,headers=ah).status_code,200);self.assertEqual(c.get('/api/auth/me',headers=bh).status_code,401)
             b,bh=login('prem_b@ppa.local','TestOnlyStaff123!');self.assertEqual(c.post(f'/api/admin/accounts/{b}/reset-password',headers=ah,json={'password':'PremiumReset123!'}).status_code,200);self.assertEqual(c.get('/api/auth/me',headers=bh).status_code,401)
-            b,bh=login('prem_b@ppa.local','PremiumReset123!');self.assertEqual(c.post('/api/auth/logout',headers=bh).status_code,200);self.assertEqual(c.get('/api/auth/me',headers=bh).status_code,401)
+            credentials = dict(email='prem_b@ppa.local',password='PremiumReset123!')
+            self.assertEqual(c.post('/api/auth/login',json=credentials).status_code,409)
+            changed = c.post('/api/auth/login',json=dict(credentials,new_password='PremiumNew1234!'))
+            bh={'Authorization':'Bearer '+changed.json()['access_token']}
+            self.assertEqual(c.post('/api/auth/logout',headers=bh).status_code,200);self.assertEqual(c.get('/api/auth/me',headers=bh).status_code,401)
             self.assertIn('password_reset',[x['action'] for x in c.get('/api/admin/audit',headers=ah).json()])
