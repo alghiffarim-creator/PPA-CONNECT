@@ -21,6 +21,7 @@ ROOT = 'private-db/v2/'
 INDEX = ROOT+'snapshots/'
 PARTS = ROOT+'parts/'
 CHUNK = 700_000
+PHOTO_TYPES = {'.jpeg','.jpg','.webp','.png','.gif'}
 state = history = media = 'disabled'
 log = logging.getLogger('uvicorn.error')
 
@@ -73,6 +74,10 @@ def sources(conn):
         UNION ALL SELECT 'profiles/', substr(cover,8) FROM profile_extras WHERE cover LIKE 'object:%'
     """))
     return sorted({prefix+key for prefix,key in rows if key})
+
+
+class PhotoUnavailable(ValueError):
+    pass
 
 
 def compact(raw):
@@ -137,16 +142,28 @@ class Archive:
             raise ValueError('incorrect index')
         return data
 
-    def file(self, key):
+    def file(self, key, prior=None):
         if not re.fullmatch(r'(attachments|company|news|moments|profiles)/[A-Za-z0-9][A-Za-z0-9._-]{0,79}',key):
             raise ValueError('invalid media key')
-        raw = self.get(key,storage.LIMIT)
-        entry = {'original':[self.part(raw[i:i+CHUNK]) for i in range(0,len(raw),CHUNK)]}
-        if len(raw)>CHUNK and Path(key).suffix.lower() in ('.jpeg','.jpg','.webp','.png'):
+        photo = Path(key).suffix.lower() in PHOTO_TYPES
+        if prior and (not photo or prior.get('kind')=='animation'):
+            return prior
+        if photo:
+            # Reuse the previous thumbnail, dropping every reference to full resolution.
+            if prior and prior.get('webp'):
+                return {'original':[], 'webp':prior['webp']}
+            raw = self.get(key,storage.LIMIT)
             small = compact(raw)
-            if small:
-                entry['webp'] = self.part(small)
-        return entry
+            if small != b'ANIMATED':
+                if not (12 < len(small) <= 650_000 and small[:4]==b'RIFF' and small[8:12]==b'WEBP'):
+                    raise PhotoUnavailable('photo conversion failed')
+                return {'original':[], 'webp':self.part(small)}
+            if prior:
+                return dict(prior,kind='animation')
+        else:
+            raw = self.get(key,storage.LIMIT)
+        return {'kind':'animation' if photo else 'file',
+                'original':[self.part(raw[i:i+CHUNK]) for i in range(0,len(raw),CHUNK)]}
 
     def verify(self, index):
         verify_dump(self.read(digest) for digest in index['db'])
@@ -154,13 +171,18 @@ class Archive:
             for digest in entry['original']:
                 self.read(digest)
             if entry.get('webp'):
-                self.read(entry['webp'])
+                small = self.read(entry['webp'])
+                if not (12 < len(small) <= 650_000 and small[:4]==b'RIFF' and small[8:12]==b'WEBP'):
+                    raise ValueError('invalid photo')
+            elif not entry['original']:
+                raise ValueError('missing media')
 
     def snapshot(self, engine, name):
-        names = sorted(item['Key'] for item in self.listing(INDEX))
+        names = sorted((item['Key'] for item in self.listing(INDEX)), key=lambda n:n.removesuffix('.fernet'))
         if name in names:
-            self.verify(self.manifest(name))
-            return
+            saved = self.manifest(name)
+            self.verify(saved)
+            return not saved.get('missing_photos')
         previous = self.manifest(names[-1])['files'] if names else {}
         with engine.connect().execution_options(isolation_level='REPEATABLE READ') as conn:
             conn.execute(text('SET TRANSACTION READ ONLY'))
@@ -169,12 +191,19 @@ class Archive:
             db = [self.part(block) for block in dump(engine.url,snap)]
         if not db:
             raise RuntimeError('empty dump')
-        files = {key:previous.get(key) or self.file(key) for key in keys}
-        index = dict(name=name,db=db,files=files)
+        files, missing = {}, []
+        for key in keys:
+            try:
+                files[key] = self.file(key, previous.get(key))
+            except PhotoUnavailable:
+                # A malformed upload must not prevent other media or DB recovery.
+                missing.append(key)
+        index = dict(name=name,db=db,files=files,missing_photos=missing)
         self.verify(index)
         self.put(name,self.cipher.encrypt(json.dumps(index,separators=(',',':')).encode()))
         if self.manifest(name)!=index:
             raise ValueError('index verification failed')
+        return not missing
 
     def prune(self, now, current):
         # The caller holds the database advisory lock. Keep all shared parts still in use.
@@ -214,15 +243,17 @@ def run(engine,tables,archive,now,check_history=True):
             history = 'checking'
             if any(migrate(engine,tables).values()):
                 history = 'protecting'
-                archive.snapshot(engine,slot+'-before.fernet')
+                if not archive.snapshot(engine,slot+'-before-kb.fernet'):
+                    raise RuntimeError('incomplete migration checkpoint')
                 history = 'migrating'
                 migrate(engine,tables,True)
                 if any(migrate(engine,tables).values()):
                     raise RuntimeError('history incomplete')
             history = 'verified'
-        current = slot+'.fernet'
-        archive.snapshot(engine,current)
-        media = state = 'verified'
+        current = slot+'-kb.fernet'
+        complete = archive.snapshot(engine,current)
+        media = 'verified' if complete else 'partial'
+        state = 'verified'
         archive.prune(now,current)
 
 
@@ -233,7 +264,7 @@ def worker(engine,tables):
             now = time.time()
             archive = Archive(storage.s3_client(),Fernet(os.environ['PPA_BACKUP_KEY']))
             run(engine,tables,archive,now,history!='verified')
-            log.info('PPA database and media archive verified')
+            log.info('PPA database verified, media status %s',media)
             time.sleep(max(1,(int(now//43200)+1)*43200-time.time()))
         except Exception as exc:
             state = media = 'retry'

@@ -384,7 +384,7 @@ def android_radar_download(user: User = Depends(current_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.4","history":cloud_backup.history,"media":cloud_backup.media,
+    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.5","history":cloud_backup.history,"media":cloud_backup.media,
             "archive":cloud_backup.state,"file_checks":compact_av.ready() if compact_av.enabled() else None}
 
 @app.post("/api/auth/login")

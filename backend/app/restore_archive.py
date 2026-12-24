@@ -1,5 +1,7 @@
 """Offline extraction only. Run on a trusted host with a private, encrypted disk."""
 import argparse
+import io
+from PIL import Image
 import os
 from pathlib import Path
 import re
@@ -19,6 +21,18 @@ def extract(archive, name, destination):
             raise ValueError('invalid media key')
         target = destination/'media'/key
         target.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+        if not entry['original']:
+            # Restore the compact pixels in the format expected by the old key and MIME.
+            data = archive.read(entry['webp'])
+            fmt = {'.jpg':'JPEG','.jpeg':'JPEG','.webp':'WEBP','.gif':'GIF','.png':'PNG'}[target.suffix.lower()]
+            with Image.open(io.BytesIO(data),formats=('WEBP',)) as photo, target.open('xb') as output:
+                if fmt=='WEBP':
+                    output.write(data)
+                elif fmt=='JPEG':
+                    photo.convert('RGB').save(output,format=fmt,quality=90)
+                else:
+                    photo.save(output,format=fmt)
+            continue
         with target.open('xb') as output:
             for ref in entry['original']:
                 output.write(archive.read(ref))
@@ -27,15 +41,18 @@ def extract(archive, name, destination):
             small.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
             with small.open('xb') as output:
                 output.write(archive.read(entry['webp']))
+    if index.get('missing_photos'):
+        (destination/'MISSING_PHOTOS').write_text('\n'.join(index['missing_photos']))
+        raise RuntimeError('Partial archive. Check MISSING_PHOTOS before restoring.')
     (destination/'COMPLETE').touch(exist_ok=False)
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('slot',help='UTC YYYYMMDD-00 or YYYYMMDD-12, optional -before')
+    parser.add_argument('slot',help='UTC YYYYMMDD-00 or YYYYMMDD-12, optional -before and -kb')
     parser.add_argument('output',type=Path)
     args = parser.parse_args()
-    if not re.fullmatch(r'\d{8}-(00|12)(-before)?',args.slot):
+    if not re.fullmatch(r'\d{8}-(00|12)(-before)?(-kb)?',args.slot):
         parser.error('Invalid backup slot')
     os.umask(0o077)
     extract(backup.Archive(storage.s3_client(),Fernet(os.environ['PPA_BACKUP_KEY'])),

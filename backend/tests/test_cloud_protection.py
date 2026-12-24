@@ -34,16 +34,67 @@ class CloudProtection(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.archive.snapshot(engine,name)
 
-    def test_exact_original_and_small_copy(self):
+    def test_compact_only_and_live_original(self):
         import os
         from PIL import Image
         out = io.BytesIO()
         Image.frombytes('RGB',(900,900),os.urandom(900*900*3)).save(out,'PNG')
         self.objects['attachments/photo.png'] = out.getvalue()
         entry = self.archive.file('attachments/photo.png')
-        self.assertEqual(b''.join(self.archive.read(k) for k in entry['original']),out.getvalue())
-        self.assertLess(len(self.archive.read(entry['webp'])),700000)
+        self.assertEqual(entry['original'],[])
+        self.assertEqual(self.objects['attachments/photo.png'],out.getvalue())
+        self.assertEqual(len([k for k in self.objects if k.startswith(backup.PARTS)]),1)
+        old = dict(entry,original=['legacy-full-part'])
+        reused = self.archive.file('attachments/photo.png',old)
+        self.assertEqual(list(backup.references({'db':[], 'files':{'photo':reused}})),[entry['webp']])
+        self.assertLess(len(self.archive.read(entry['webp'])),650001)
         self.assertTrue(all(len(v)<1000000 for k,v in self.objects.items() if k.startswith(backup.PARTS)))
+
+    def test_small_photo_and_restored_mime(self):
+        from PIL import Image
+        from app.restore_archive import extract
+        import tempfile
+        from pathlib import Path
+        out = io.BytesIO()
+        Image.new('RGB',(100,80),'green').save(out,'JPEG')
+        key = 'attachments/small.jpg'
+        self.objects[key] = out.getvalue()
+        entry = self.archive.file(key,{'original':['old']})
+        self.assertEqual(entry['original'],[])
+        index = {'db':[self.archive.part(b'pg')],'files':{key:entry}}
+        with tempfile.TemporaryDirectory() as tmp, patch.object(self.archive,'manifest',return_value=index):
+            folder = Path(tmp)/'restore'
+            extract(self.archive,'slot',folder)
+            with Image.open(folder/'media'/key) as restored:
+                self.assertEqual(restored.format,'JPEG')
+                self.assertEqual(restored.size,(100,80))
+
+    def test_failed_conversion_never_uploads_original(self):
+        self.objects['attachments/photo.png'] = b'bad'
+        with patch.object(backup,'compact',return_value=b''), self.assertRaises(ValueError):
+            self.archive.file('attachments/photo.png')
+        self.assertEqual(list(self.objects),['attachments/photo.png'])
+
+    def test_bad_photo_cannot_block_database_backup(self):
+        name = backup.INDEX+'partial'
+        engine = unittest.mock.MagicMock()
+        self.objects['attachments/bad.jpg'] = b'bad'
+        with patch.object(backup,'dump',return_value=[b'PGDMP-example']), \
+                patch.object(backup,'sources',return_value=['attachments/bad.jpg']), \
+                patch.object(backup,'compact',return_value=b''), \
+                patch.object(backup,'verify_dump',side_effect=lambda parts: list(parts)):
+            self.assertFalse(self.archive.snapshot(engine,name))
+            self.assertFalse(self.archive.snapshot(engine,name))
+        saved = self.archive.manifest(name)
+        self.assertEqual(saved['missing_photos'],['attachments/bad.jpg'])
+        self.assertEqual(self.archive.read(saved['db'][0]),b'PGDMP-example')
+
+    def test_files_and_animation_preserved(self):
+        for key in ['company/file.pdf','attachments/voice.wav','attachments/video.mp4','attachments/moving.gif']:
+            self.objects[key] = b'media'
+            with patch.object(backup,'compact',return_value=b'ANIMATED'):
+                entry = self.archive.file(key)
+            self.assertEqual(self.archive.read(entry['original'][0]),b'media')
 
     def test_offline_extraction(self):
         import tempfile
