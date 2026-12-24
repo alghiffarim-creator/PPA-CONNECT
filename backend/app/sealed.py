@@ -212,7 +212,7 @@ def send(data: Envelope, db=Depends(m.db_session), user=Depends(actor)):
         except ValueError:
             raise HTTPException(400, "Lampiran tidak valid.")
         check(16 < len(raw) <= storage.LIMIT)
-        file_key = "sealed-" + secrets.token_hex(24)
+        file_key = storage.new_key("sealed-" + secrets.token_hex(24))
     row = Event(room=data.room, sender=user.id, nonce=data.nonce, audience=json.dumps(data.audience),
                 packets=json.dumps(data.packets), encrypted=data.encrypted.model_dump_json(), file_key=file_key)
     db.add(row)

@@ -119,7 +119,8 @@ export function SessionAlert({auth, token, openSettings, admin}) {
             const problems=[]
             if(d.failures>=5)problems.push('login gagal berulang')
             if(d.scanner!=='configured')problems.push('antivirus belum siap')
-            if([d.archive,d.media,d.recovery].some(v=>['retry','partial','disabled'].includes(v)) ||
+            if(d.scanner_stale)problems.push('periksa pembaruan antivirus')
+            if([d.archive,d.media,d.recovery,d.history].some(v=>['retry','partial','disabled'].includes(v)) ||
               (d.last_backup && Date.now()/1000-d.last_backup>46800))problems.push('backup perlu diperiksa')
             if(active)setWarning(problems.join(', '))
           }catch{if(active)setWarning('status perlindungan belum tersedia')}

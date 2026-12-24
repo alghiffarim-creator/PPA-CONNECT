@@ -64,6 +64,14 @@ def forget(key, record):
             _active.pop(key)
 
 
+def clear_user(uid):
+    # Immediately discard location and episode state on offboarding.
+    with _lock:
+        for key in list(_active):
+            if key[1] == uid:
+                _active.pop(key)
+
+
 def clear_shift(shift):
     with _lock:
         _active.pop((shift.id, shift.user_id), None)

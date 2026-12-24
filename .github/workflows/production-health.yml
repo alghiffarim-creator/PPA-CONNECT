@@ -1,0 +1,48 @@
+name: PPA production health
+on:
+  schedule:
+    - cron: '13,43 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/production-health.yml]
+permissions: {}
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify production protection and Radar access control
+        run: |
+          python3 - <<'PY'
+          import http.client, json, time
+          def check(path):
+              c = http.client.HTTPSConnection('ppa-connect-production.up.railway.app', timeout=12)
+              try:
+                  c.request('GET', '/api/'+path)
+                  response = c.getresponse()
+                  return response.status, response.read(4096)
+              finally:
+                  c.close()
+          for attempt in range(3):
+              try:
+                  status, body = check('health')
+                  d = json.loads(body)
+                  if status != 200 or d.get('service') != 'PPA CONNECT API' or d.get('status') != 'ok':
+                      raise ValueError('API unavailable')
+                  for field in ('archive','history','media','recovery'):
+                      if d.get(field) != 'verified':
+                          raise ValueError(field+' needs attention')
+                  for field in ('backup_fresh','file_checks'):
+                      if d.get(field) is not True:
+                          raise ValueError(field+' needs attention')
+                  if d.get('scanner_stale') is True:
+                      raise ValueError('Scanner definitions overdue')
+                  if check('field/me/radar-access')[0] not in (401,403):
+                      raise ValueError('Check Radar authentication')
+                  break
+              except Exception:
+                  if attempt == 2:
+                      raise
+                  time.sleep(45)
+          PY

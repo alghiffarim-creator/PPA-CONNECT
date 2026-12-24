@@ -14,7 +14,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 from sqlalchemy import text
 
-from . import storage
+from . import storage, media_crypto
 from .encrypt_history import migrate
 
 ROOT = 'private-db/v2/'
@@ -147,6 +147,10 @@ class Archive:
             raise ValueError('incorrect index')
         return data
 
+    def media_bytes(self, key):
+        raw = self.get(key, storage.LIMIT + media_crypto.OVERHEAD)
+        return media_crypto.unpack(key, raw, storage.LIMIT)
+
     def file(self, key, prior=None):
         if not re.fullmatch(r'(attachments|company|news|moments|profiles)/[A-Za-z0-9][A-Za-z0-9._-]{0,79}',key):
             raise ValueError('invalid media key')
@@ -157,7 +161,7 @@ class Archive:
             # Reuse the previous thumbnail, dropping every reference to full resolution.
             if prior and prior.get('webp'):
                 return {'original':[], 'webp':prior['webp']}
-            raw = self.get(key,storage.LIMIT)
+            raw = self.media_bytes(key)
             small = compact(raw)
             if small != b'ANIMATED':
                 if not (12 < len(small) <= 650_000 and small[:4]==b'RIFF' and small[8:12]==b'WEBP'):
@@ -166,7 +170,7 @@ class Archive:
             if prior:
                 return dict(prior,kind='animation')
         else:
-            raw = self.get(key,storage.LIMIT)
+            raw = self.media_bytes(key)
         return {'kind':'animation' if photo else 'file',
                 'original':[self.part(raw[i:i+CHUNK]) for i in range(0,len(raw),CHUNK)]}
 

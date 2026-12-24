@@ -137,6 +137,21 @@ class AuditEvent(Base):
     action = Column(String(60), nullable=False)
     target = Column(String(150), default="")
     created = Column(Integer, nullable=False)
+
+
+@sql_event.listens_for(AuditEvent, "after_insert")
+def security_log(mapper, connection, record):
+    # Separate operational signal. No account names, target, GPS or message data.
+    if cloud.CLOUD and record.action in {
+        'user_create', 'user_deactivate', 'access_changed', 'password_reset',
+        'session_revoke', 'radar_view', 'mfa_failed', 'radar_code_failed'
+    }:
+        import logging
+        logging.getLogger("uvicorn.error").info(
+            "PPA security event=%s audit_id=%s actor_id=%s",
+            record.action, record.id, record.actor_id)
+
+
 class CallTiming(Base):
     __tablename__ = "call_timings"
     call_id = Column(Integer, primary_key=True)
@@ -165,7 +180,7 @@ class AccountMFA(Base):
     pending_until = Column(Integer, nullable=False, default=0)
     recovery = Column(Text, nullable=False, default='[]')
     last_step = Column(Integer, nullable=False, default=-1)
-app = FastAPI(title="PPA CONNECT API", version="3.0.7", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
+app = FastAPI(title="PPA CONNECT API", version="3.0.8", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
 
 
 @app.exception_handler(RequestValidationError)
@@ -409,9 +424,9 @@ def android_radar_download(user: User = Depends(current_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.7","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
+    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.8","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
             "archive":cloud_backup.state,"backup_fresh":cloud_backup.fresh(),
-            "file_checks":compact_av.ready() if compact_av.enabled() else None}
+            "scanner_stale":compact_av.stale(), "file_checks":compact_av.ready() if compact_av.enabled() else None}
 
 @app.post("/api/auth/login")
 def login(data: LoginIn, request: Request, response: Response, db: Session = Depends(db_session)):
@@ -551,6 +566,8 @@ def deactivate_user(user_id: int, db: Session = Depends(db_session), admin: User
     if u.id == admin.id: raise HTTPException(400, "Admin tidak dapat menonaktifkan akunnya sendiri")
     passkeys.revoke_all(db, u.id)
     u.active = False; db.query(LoginSession).filter_by(user_id=u.id).update({"revoked":True}); audit(db,admin.id,"user_deactivate",u.id); db.commit()
+    from .radius import clear_user
+    clear_user(u.id)
     return {"message":"Akun dinonaktifkan"}
 
 MAX_FILE = 10 * 1024 * 1024
@@ -819,7 +836,7 @@ async def upload_attachment(background: BackgroundTasks, file: UploadFile = File
     audio_signatures = {".webm": content.startswith(b"\x1a\x45\xdf\xa3"), ".ogg": content.startswith(b"OggS"), ".m4a": content[4:8] == b"ftyp", ".wav": content[:4] == b"RIFF" and content[8:12] == b"WAVE", ".3gp": content[4:8] == b"ftyp", ".aac": len(content)>1 and content[0]==255 and content[1]&0xF0==0xF0, ".mp3": content.startswith(b"ID3") or (len(content)>1 and content[0]==255 and content[1]&0xE0==0xE0)}
     if ext in audio_signatures and not audio_signatures[ext]: raise HTTPException(400, "Isi audio tidak sesuai ekstensi")
     await run_in_threadpool(ent.scan_upload,content,ext)
-    key = uuid.uuid4().hex + ext
+    key = storage.new_key(uuid.uuid4().hex + ext)
     await run_in_threadpool(storage.put,UPLOAD_DIR,key,content)
     attachment = {"storage_key":key,"filename":name,"media_type":media,"size":len(content)}
     def persist(db, user):
@@ -1041,7 +1058,7 @@ async def company_upload(file:UploadFile=File(...), scope:str=Form('department')
     content=await file.read(MAX_FILE+1)
     if not content or len(content)>MAX_FILE: raise HTTPException(400,'File kosong atau melebihi 10 MB')
     await run_in_threadpool(ent.scan_upload,content,ext)
-    key=uuid.uuid4().hex+ext; await run_in_threadpool(storage.put,COMPANY_DIR,key,content)
+    key=storage.new_key(uuid.uuid4().hex+ext); await run_in_threadpool(storage.put,COMPANY_DIR,key,content)
     def persist(db, user):
         if authorize(db, user) != (uid, audience):
             raise HTTPException(403,'Hak akses berubah.')
@@ -1211,7 +1228,7 @@ def profile_update(data:ProfileIn,db:Session=Depends(db_session),user:User=Depen
             if val is None or val==profile_url(user.id,field,prior):continue
             val=validate_image(val,limit,edge)
             if storage.object_mode() and val:
-                key=uuid.uuid4().hex+'.png';storage.put(PROFILE_DIR,key,base64.b64decode(val.split(',',1)[1]));new.append(key);val='object:'+key
+                key=storage.new_key(uuid.uuid4().hex+'.png');storage.put(PROFILE_DIR,key,base64.b64decode(val.split(',',1)[1]));new.append(key);val='object:'+key
             if prior.startswith('object:'):old.append(prior[7:])
             setattr(p,field,val)
         p.status=data.status.strip();db.commit()
@@ -1249,7 +1266,14 @@ def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:U
     u.name=data.name.strip();u.department=data.department.strip();u.role=data.role;u.active=data.active
     if changed_access:passkeys.revoke_all(db, uid)
     if changed_access:db.query(LoginSession).filter_by(user_id=uid).update({'revoked':True})
-    audit(db,admin.id,'user_update',uid);db.commit();return user_dict(u)
+    audit(db,admin.id,'user_update',uid)
+    if changed_access:
+        audit(db,admin.id,'access_changed',uid)
+    db.commit()
+    if changed_access:
+        from .radius import clear_user
+        clear_user(uid)
+    return user_dict(u)
 @app.post('/api/admin/accounts/{uid}/reset-password')
 def admin_reset(uid:int,data:ResetIn,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
     u=db.get(User,uid)
@@ -1261,7 +1285,10 @@ def admin_reset(uid:int,data:ResetIn,db:Session=Depends(db_session),admin:User=D
     if verify_password(data.password, u.password_hash):
         raise HTTPException(400, "Password sementara harus berbeda.")
     mark_temporary(db, uid)
-    u.password_hash=hash_password(data.password);db.query(LoginSession).filter_by(user_id=uid).update({'revoked':True});audit(db,admin.id,'password_reset',uid);db.commit();return {'ok':True}
+    u.password_hash=hash_password(data.password);db.query(LoginSession).filter_by(user_id=uid).update({'revoked':True});audit(db,admin.id,'password_reset',uid);db.commit()
+    from .radius import clear_user
+    clear_user(uid)
+    return {'ok':True}
 @app.get('/api/admin/sessions')
 def admin_sessions(db:Session=Depends(db_session),admin:User=Depends(account_admin)):
     rows=db.query(LoginSession).filter(LoginSession.expires>int(time.time()),LoginSession.revoked==False).order_by(LoginSession.created.desc()).limit(200).all()
@@ -1428,7 +1455,7 @@ def push_test(data:PushEndpointIn,creds:HTTPAuthorizationCredentials=Depends(ses
 
 @app.get('/api/security/status')
 def security_status(db:Session=Depends(db_session),user:User=Depends(current_user),creds=Depends(session_credentials)):
-    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.7", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
+    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.8", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
             "login_window_seconds":300, "push_library":push_transport.transport_available(),
             "legacy_password_hash":not user.password_hash.startswith(ARGON_PREFIX)}
 

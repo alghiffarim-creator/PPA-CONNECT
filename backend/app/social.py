@@ -194,7 +194,7 @@ async def news_create_photo(title:str=Form(...),body:str=Form(...),scope:str=For
     ext,kind=media_kind(content,file.filename)
     if not kind.startswith('image/'):raise HTTPException(400,'Lampiran pengumuman hanya foto')
     await run_in_threadpool(scan_upload,content,ext)
-    key=uuid.uuid4().hex+ext;await run_in_threadpool(storage.put,NEWS_DIR,key,content)
+    key=storage.new_key(uuid.uuid4().hex+ext);await run_in_threadpool(storage.put,NEWS_DIR,key,content)
     def persist(db, user):
         if authorize(db,user) != (uid, audience):
             raise HTTPException(403,'Hak akses berubah.')
@@ -247,7 +247,7 @@ async def moment_create(body:str=Form(''),scope:str=Form('department'),file:Uplo
         if not content or len(content)>MAX_FILE:raise HTTPException(400,'Maksimum 10 MB')
         ext,kind=media_kind(content,file.filename)
         await run_in_threadpool(scan_upload,content,ext)
-        key=uuid.uuid4().hex+ext;await run_in_threadpool(storage.put,MOMENT_DIR,key,content)
+        key=storage.new_key(uuid.uuid4().hex+ext);await run_in_threadpool(storage.put,MOMENT_DIR,key,content)
     def persist(db, user):
         if authorize(db, user) != (uid, audience):
             raise HTTPException(403,'Hak akses berubah.')

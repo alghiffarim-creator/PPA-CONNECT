@@ -5,7 +5,7 @@ from urllib.parse import urlsplit, quote
 from fastapi import HTTPException
 from fastapi.responses import FileResponse, Response
 from .cloud import CLOUD
-from . import antivirus, enterprise
+from . import antivirus, enterprise, media_crypto
 from sqlalchemy import (MetaData, Table, Column, String, Integer, LargeBinary,
                         CheckConstraint, select, func, text, create_engine)
 
@@ -89,6 +89,11 @@ def check_ready(engine=None):
             logging.getLogger('uvicorn.error').error('PPA STORAGE CHECK FAILED: type=%s code=%s', type(exc).__name__, code if code in allowed else 'unavailable')
             raise RuntimeError('Neon storage unavailable; verify endpoint, bucket and scoped storage credentials') from None
 
+def new_key(name):
+    # The database key, not a storage response header, requires authentication.
+    return 'v1-'+name if S3_MODE and (CLOUD or os.getenv('PPA_CHAT_KEYS')) else name
+
+
 def object_key(root,key):
     if not isinstance(key,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}',key):raise HTTPException(404,'File tidak ditemukan')
     root=Path(root).resolve();base=ROOT.resolve()
@@ -112,7 +117,10 @@ def put(root,key,data):
         return
     if not S3_MODE:
         p=local_path(root,key);p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(data);return
-    try:s3_client().put_object(Bucket=BUCKET,Key=k,Body=data,ContentType='application/octet-stream')
+    try:
+        if CLOUD or os.getenv('PPA_CHAT_KEYS'):
+            data = media_crypto.seal(k, data)
+        s3_client().put_object(Bucket=BUCKET,Key=k,Body=data,ContentType='application/octet-stream')
     except Exception:raise HTTPException(503,'Penyimpanan cloud tidak tersedia. Upload dibatalkan.') from None
 
 def delete(root,key):
@@ -138,9 +146,14 @@ def read_bytes(root,key):
         else:
             obj=s3_client().get_object(Bucket=BUCKET,Key=k);body=obj['Body']
             try:
-                if int(obj.get('ContentLength',LIMIT+1))>LIMIT:raise ValueError('size')
-                data=body.read(LIMIT+1)
-                if len(data)>LIMIT:raise ValueError('size')
+                maximum = LIMIT + media_crypto.OVERHEAD
+                size = int(obj['ContentLength'])
+                if size > maximum:
+                    raise ValueError('size')
+                raw = body.read(maximum+1)
+                if len(raw) != size:
+                    raise ValueError('incomplete read')
+                data = media_crypto.unpack(k, raw, LIMIT)
             finally:body.close()
     except HTTPException:raise
     except Exception as e:

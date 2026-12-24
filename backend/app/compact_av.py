@@ -20,6 +20,10 @@ def enabled():
     return os.getenv('PPA_COMPACT_AV') == '1' and not (os.getenv('PPA_CLAMD_HOST') or os.getenv('PPA_CLAMSCAN'))
 
 
+def stale():
+    return enabled() and (not stamp or time.time()-stamp > 3*86400)
+
+
 def ready():
     return profile is not None and -3600 <= time.time()-stamp <= 7*86400
 
