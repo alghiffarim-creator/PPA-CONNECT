@@ -27,6 +27,10 @@ last_verified = 0
 log = logging.getLogger('uvicorn.error')
 
 
+def fresh():
+    return bool(last_verified and -60 <= time.time()-last_verified <= 13*3600)
+
+
 def dump(url, snapshot_id):
     env = dict(PGHOST=url.host, PGPORT=str(url.port or 5432), PGDATABASE=url.database,
                PGUSER=url.username, PGPASSWORD=url.password, PGSSLMODE=url.query['sslmode'],
@@ -199,7 +203,7 @@ class Archive:
             except PhotoUnavailable:
                 # A malformed upload must not prevent other media or DB recovery.
                 missing.append(key)
-        index = dict(name=name,db=db,files=files,missing_photos=missing)
+        index = dict(name=name,db=db,files=files,missing_photos=missing,created=int(time.time()))
         self.verify(index)
         self.put(name,self.cipher.encrypt(json.dumps(index,separators=(',',':')).encode()))
         if self.manifest(name)!=index:
@@ -290,7 +294,8 @@ def run(engine,tables,archive,now,check_history=True):
         complete = archive.snapshot(engine,current)
         media = 'verified' if complete else 'partial'
         state = 'verified'
-        last_verified = int(time.time())
+        # Rechecking an old slot after a restart must not reset its age.
+        last_verified = archive.manifest(current).get('created',int(now//43200)*43200)
         archive.prune(now,current)
         if os.getenv('PPA_RECOVERY_BUCKET'):
             recovery = 'copying'

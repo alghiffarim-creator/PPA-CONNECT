@@ -1,7 +1,6 @@
 """Offline extraction only. Run on a trusted host with a private, encrypted disk."""
 import argparse
-import io
-from PIL import Image
+import pyvips
 import os
 from pathlib import Path
 import re
@@ -24,14 +23,17 @@ def extract(archive, name, destination):
         if not entry['original']:
             # Restore the compact pixels in the format expected by the old key and MIME.
             data = archive.read(entry['webp'])
-            fmt = {'.jpg':'JPEG','.jpeg':'JPEG','.webp':'WEBP','.gif':'GIF','.png':'PNG'}[target.suffix.lower()]
-            with Image.open(io.BytesIO(data),formats=('WEBP',)) as photo, target.open('xb') as output:
-                if fmt=='WEBP':
+            photo = pyvips.Image.webpload_buffer(data)
+            suffix = target.suffix.lower()
+            with target.open('xb') as output:
+                if suffix=='.webp':
                     output.write(data)
-                elif fmt=='JPEG':
-                    photo.convert('RGB').save(output,format=fmt,quality=90)
+                elif suffix in ('.jpg','.jpeg'):
+                    output.write(photo.jpegsave_buffer(Q=90))
+                elif suffix in ('.gif','.png'):
+                    output.write(photo.write_to_buffer(suffix))
                 else:
-                    photo.save(output,format=fmt)
+                    raise ValueError('unknown photo extension')
             continue
         with target.open('xb') as output:
             for ref in entry['original']:

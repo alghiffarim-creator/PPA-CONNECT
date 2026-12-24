@@ -56,10 +56,13 @@ class GuardTests(unittest.TestCase):
 
     def test_cloud_account_management_requires_verified_session(self):
         with patch.object(m.cloud, 'CLOUD', True):
-            self.assertEqual(self.c.get('/api/admin/accounts').status_code,403)
-            self.assertEqual(self.c.get('/api/admin/sessions').status_code,403)
-            self.assertEqual(self.c.get('/api/admin/audit').status_code,403)
-            self.assertEqual(self.c.get('/api/users').status_code,200)
+            for path in ('/api/admin/accounts','/api/admin/sessions','/api/admin/audit',
+                         '/api/users','/api/messages','/api/field/me/radius'):
+                self.assertEqual(self.c.get(path).status_code,401,path)
+            payload=m.decode_token(self.c.cookies[m.ent.COOKIE])
+            with self.assertRaises(m.HTTPException) as denied:
+                m.socket_packet(payload['sub'],payload,{'type':'hello'})
+            self.assertEqual(denied.exception.status_code,401)
 
     def test_upload_rules(self):
         for data,ext in [(b'<script>alert</script>', '.txt'),(b'plain', '.mp4'),(b'abc\x00', '.csv')]:

@@ -165,7 +165,7 @@ class AccountMFA(Base):
     pending_until = Column(Integer, nullable=False, default=0)
     recovery = Column(Text, nullable=False, default='[]')
     last_step = Column(Integer, nullable=False, default=-1)
-app = FastAPI(title="PPA CONNECT API", version="3.0.2", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
+app = FastAPI(title="PPA CONNECT API", version="3.0.7", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
 
 
 @app.exception_handler(RequestValidationError)
@@ -258,6 +258,9 @@ def audit(db, uid, action, target=""):
 def session_user(request: Request, creds: Optional[HTTPAuthorizationCredentials] = Depends(session_credentials), db: Session = Depends(db_session)):
     if not creds: raise HTTPException(401, "Silakan login")
     payload = decode_token(creds.credentials)
+    if cloud.CLOUD and not payload.get('verified') and (request is None or request.url.path not in {
+            '/api/auth/logout','/api/field/me/radius/inside','/api/field/me/radius/stop'}):
+        raise HTTPException(401,"Masuk ulang dengan passkey atau password dan 2FA.")
     if payload.get("sid","").startswith("field-") and (request is None or request.url.path not in {
         "/api/field/me/radius"+suffix for suffix in ("","/start","/inside","/stop","/reply")
     } | {"/api/auth/logout"}):
@@ -406,8 +409,9 @@ def android_radar_download(user: User = Depends(current_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.6","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
-            "archive":cloud_backup.state,"file_checks":compact_av.ready() if compact_av.enabled() else None}
+    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.7","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
+            "archive":cloud_backup.state,"backup_fresh":cloud_backup.fresh(),
+            "file_checks":compact_av.ready() if compact_av.enabled() else None}
 
 @app.post("/api/auth/login")
 def login(data: LoginIn, request: Request, response: Response, db: Session = Depends(db_session)):
@@ -836,6 +840,8 @@ def download_attachment(attachment_id: int, request: Request, db: Session = Depe
 def socket_packet(uid, payload, data):
     with SessionLocal() as db:
         user = db.get(User, uid)
+        if cloud.CLOUD and not payload.get("verified"):
+            raise HTTPException(401,"Diperlukan sesi terverifikasi.")
         if payload.get("sid","").startswith("field-") or not user or not user.active or payload["exp"] <= time.time() or not valid_session(db,uid,payload.get("sid")):
             raise HTTPException(401, "Akun tidak aktif")
         if session_guard.locked(db, payload["sid"]):
@@ -1422,7 +1428,7 @@ def push_test(data:PushEndpointIn,creds:HTTPAuthorizationCredentials=Depends(ses
 
 @app.get('/api/security/status')
 def security_status(db:Session=Depends(db_session),user:User=Depends(current_user),creds=Depends(session_credentials)):
-    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.2", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
+    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.7", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
             "login_window_seconds":300, "push_library":push_transport.transport_available(),
             "legacy_password_hash":not user.password_hash.startswith(ARGON_PREFIX)}
 

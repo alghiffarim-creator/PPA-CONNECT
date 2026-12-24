@@ -17,7 +17,7 @@ RUN ldconfig && pg_dump --version && pg_restore --version && sigtool --version
 COPY --from=signatures /var/lib/clamav/main.cvd /var/lib/clamav/daily.cvd /app/clam/
 COPY backend/freshclam.conf /app/
 COPY backend/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt && pip check
+RUN pip install --no-cache-dir -r requirements.txt && pip check && python -c "import pyvips; assert pyvips.Image.black(2,2).webpsave_buffer()"
 COPY backend/app ./app
 COPY --from=frontend-build /build/frontend/dist /app/frontend/dist
 RUN useradd --create-home --uid 10001 ppa && chown -R ppa:ppa /app

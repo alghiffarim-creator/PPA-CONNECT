@@ -16,6 +16,22 @@ class CloudProtection(unittest.TestCase):
             {'Contents':[{'Key':k} for k in self.objects if k.startswith(kw['Prefix'])]}]
         self.archive = backup.Archive(client,Fernet(Fernet.generate_key()))
 
+    def test_snapshot_age_survives_restart(self):
+        with patch.object(backup,'last_verified',100000):
+            with patch.object(backup.time,'time',return_value=100000+12*3600):
+                self.assertTrue(backup.fresh())
+            with patch.object(backup.time,'time',return_value=100000+14*3600):
+                self.assertFalse(backup.fresh())
+
+    def test_backup_formats(self):
+        from pyvips import Image
+        source=Image.black(1280,720,bands=3)
+        for suffix in ('.gif','.jpg','.png','.webp'):
+            data=backup.compact(source.write_to_buffer(suffix))
+            self.assertEqual(Image.webpload_buffer(data).width,1280)
+            self.assertLessEqual(len(data),650000)
+        self.assertEqual(backup.compact(b'invalid'),b'')
+
     def test_verified_slot_and_no_cleartext(self):
         engine = Mock()
         engine.connect.return_value.execution_options.return_value = unittest.mock.MagicMock()
@@ -36,9 +52,9 @@ class CloudProtection(unittest.TestCase):
 
     def test_compact_only_and_live_original(self):
         import os
-        from PIL import Image
+        from pyvips import Image
         out = io.BytesIO()
-        Image.frombytes('RGB',(900,900),os.urandom(900*900*3)).save(out,'PNG')
+        out.write(Image.new_from_memory(os.urandom(900*900*3),900,900,3,'uchar').pngsave_buffer())
         self.objects['attachments/photo.png'] = out.getvalue()
         entry = self.archive.file('attachments/photo.png')
         self.assertEqual(entry['original'],[])
@@ -51,12 +67,12 @@ class CloudProtection(unittest.TestCase):
         self.assertTrue(all(len(v)<1000000 for k,v in self.objects.items() if k.startswith(backup.PARTS)))
 
     def test_small_photo_and_restored_mime(self):
-        from PIL import Image
+        from pyvips import Image
         from app.restore_archive import extract
         import tempfile
         from pathlib import Path
         out = io.BytesIO()
-        Image.new('RGB',(100,80),'green').save(out,'JPEG')
+        out.write(Image.black(100,80,bands=3).jpegsave_buffer())
         key = 'attachments/small.jpg'
         self.objects[key] = out.getvalue()
         entry = self.archive.file(key,{'original':['old']})
@@ -65,9 +81,8 @@ class CloudProtection(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(self.archive,'manifest',return_value=index):
             folder = Path(tmp)/'restore'
             extract(self.archive,'slot',folder)
-            with Image.open(folder/'media'/key) as restored:
-                self.assertEqual(restored.format,'JPEG')
-                self.assertEqual(restored.size,(100,80))
+            restored = Image.jpegload_buffer((folder/'media'/key).read_bytes())
+            self.assertEqual((restored.width,restored.height),(100,80))
 
     def test_failed_conversion_never_uploads_original(self):
         self.objects['attachments/photo.png'] = b'bad'

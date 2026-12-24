@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import os
+import asyncio
 from threading import Barrier
 import time
 import unittest
@@ -31,14 +32,16 @@ class V10(unittest.TestCase):
             self.assertFalse(radar.has_access(admin))
 
     def test_concurrent_shares_and_recovery(self):
+        count = int(os.getenv('PPA_SIMULATED_WORKERS','21'))
+        self.assertTrue(21<=count<=100)
         day = datetime(2030, 1, 10, 9, tzinfo=radar.WITA)
-        with (TestClient(app) as client, patch.dict(os.environ, PPA_WARA_REFERENCE="0,0"),
+        with (patch.object(main,'DB_SLOTS',asyncio.BoundedSemaphore(8)), TestClient(app) as client, patch.dict(os.environ, PPA_WARA_REFERENCE="0,0"),
               patch.object(radar, "site_now", return_value=day),
               patch.object(wara, "LIVE", True), patch.object(wara, "PLAN", wara.configure()),
               patch.object(radius, "_active", {}), patch.object(radius, "SITE", "mess-wara"),
               patch.object(radar, "SITE", "mess-wara"), main.SessionLocal() as db):
             users, shifts, sessions, headers = [], [], [], []
-            for i in range(21):
+            for i in range(count):
                 user = main.User(name=f"V10 {i}", email=f"v10-{i}@example.invalid", password_hash="disabled")
                 db.add(user)
                 db.flush()
@@ -58,7 +61,7 @@ class V10(unittest.TestCase):
                 plan = wara.PLAN
                 def post(i, action, **data):
                     return client.post(radius.PATH+"/"+action, headers=headers[i], json={"shift": shifts[i], **data})
-                gate = Barrier(21, timeout=15)
+                gate = Barrier(count, timeout=15)
                 def start(i):
                     gate.wait()
                     return post(i, "start", precise=True, scope=plan["scope"], version=plan["version"],
@@ -69,16 +72,16 @@ class V10(unittest.TestCase):
                 def fix(i, seq, seconds):
                     return post(i, "inside", key=keys[i], sequence=seq,
                                 position=dict(north=n, east=e, accuracy=4, sampled=ts+seconds*1000))
-                with ThreadPoolExecutor(max_workers=21) as workers:
-                    keys = list(workers.map(start, range(21)))
-                    self.assertEqual(len(set(keys)), 21)
+                with ThreadPoolExecutor(max_workers=count) as workers:
+                    keys = list(workers.map(start, range(count)))
+                    self.assertEqual(len(set(keys)), count)
                     for seq, elapsed in [(1, 0), (2, 12)]:
                         def update(i):
                             gate.wait()
                             return fix(i, seq, elapsed).raise_for_status().json()["visible"]
                         with (patch.object(radius, "monotonic", return_value=t+elapsed),
                               patch.object(radius, "time", return_value=ts/1000+elapsed)):
-                            self.assertEqual(list(workers.map(update, range(21))), [seq==2]*21)
+                            self.assertEqual(list(workers.map(update, range(count))), [seq==2]*count)
                 self.assertEqual(post(1, "inside", key=keys[0], sequence=3).status_code, 409)
                 shift = db.get(radar.FieldShift, shifts[0])
                 with patch.object(radius, "monotonic", return_value=t+58):

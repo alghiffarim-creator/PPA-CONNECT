@@ -1,0 +1,15 @@
+{
+  "name": "Protect PPA production history",
+  "target": "branch",
+  "enforcement": "active",
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/main", "refs/heads/test/ppa-connect-passkeys"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {"type": "non_fast_forward"},
+    {"type": "deletion"}
+  ]
+}
