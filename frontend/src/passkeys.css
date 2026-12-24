@@ -6,3 +6,4 @@
 .pk-choice span::before,.pk-choice span::after{content:'';flex:1;height:1px;background:currentColor;opacity:.24}
 .pk-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:12px 0}
 .pk-settings button{min-height:40px}
+.pk-choice button.pk-other{border:0;text-decoration:underline;font-size:13px;min-height:36px;font-weight:500}.pk-choice small{line-height:1.45}
