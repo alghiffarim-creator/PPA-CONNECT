@@ -267,6 +267,7 @@ class LoginIn(BaseModel):
     password: str
     otp: str = ""
     browser: bool = False
+    offer_passkey: bool = False
 class UserIn(BaseModel):
     name: str
     email: str
@@ -382,10 +383,10 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         if changed != 1:
             raise HTTPException(409, "Silakan ulangi login.")
         audit(db, user.id, "password_hash_upgrade", user.id)
-    return issue_session(db, user, request, response, data.browser)
+    return issue_session(db, user, request, response, data.browser, data.offer_passkey)
 
 
-def issue_session(db, user, request, response, browser):
+def issue_session(db, user, request, response, browser, offer_passkey=False):
     if browser and request.cookies.get(ent.COOKIE):
         try:
             previous=decode_token(request.cookies[ent.COOKIE]);old=db.get(LoginSession,previous.get('sid'))
@@ -397,7 +398,16 @@ def issue_session(db, user, request, response, browser):
     token=make_token(user,sid)
     if browser:
         response.set_cookie(ent.COOKIE,token,max_age=43200,path='/',secure=True,httponly=True,samesite='strict')
-        return {'user':user_dict(user),'session':'cookie'}
+        result = {'user': user_dict(user), 'session': 'cookie'}
+        if offer_passkey:
+            # Only a just-completed password login (including MFA, if enabled).
+            try:
+                binding = ('register', passkeys.origin(request), user.id, sid)
+                result['passkey_options'] = passkeys.prepare_registration(db, user, response, binding)
+            except HTTPException:
+                # A full credential list or unavailable challenge must not block login.
+                pass
+        return result
     return {"access_token":token,"token_type":"bearer","user":user_dict(user)}
 
 @app.get("/api/auth/me")

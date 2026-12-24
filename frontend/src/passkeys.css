@@ -7,3 +7,12 @@
 .pk-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:12px 0}
 .pk-settings button{min-height:40px}
 .pk-choice button.pk-other{border:0;text-decoration:underline;font-size:13px;min-height:36px;font-weight:500}.pk-choice small{line-height:1.45}
+dialog.pk-offer{position:fixed;inset:0;margin:auto;width:min(380px,calc(100vw - 32px));max-height:90dvh;overflow:auto;padding:24px;box-sizing:border-box;border:1px solid var(--line);border-radius:22px;background:var(--panel);color:var(--fg);text-align:center;box-shadow:0 20px 70px #0004}
+.pk-offer::backdrop{background:#07162bc2;backdrop-filter:blur(4px)}
+.pk-offer .pk-symbol{display:grid;place-items:center;margin:0 auto 18px;color:white;background:#1662d5;width:62px;height:62px;border-radius:20px}
+.pk-offer h2{font-size:22px;line-height:1.2;margin:0}
+.pk-offer p{margin:12px 0;font-size:14px;line-height:1.5}
+.pk-offer .pk-account{font-weight:650;overflow-wrap:anywhere;margin-bottom:20px}
+.pk-offer button{width:100%;border:0;border-radius:12px;background:transparent;color:inherit;min-height:48px;font-size:15px;font-weight:650;cursor:pointer}
+.pk-offer button.pk-yes{color:white;background:#165dc5;margin-bottom:5px}
+.pk-offer button:disabled{opacity:.7}

@@ -30,3 +30,19 @@ class PasskeyTests(unittest.TestCase):
             self.assertEqual(selection["residentKey"], "required")
             self.assertEqual(selection["userVerification"], "required")
             self.assertEqual(client.post("/api/security/passkeys/confirm", json={}).status_code, 400)
+
+    def test_mobile_offer_bound_to_fresh_session(self):
+        headers = {"Origin": "https://testserver", "X-PPA-Client": "web"}
+        with patch.object(main, "FRONTEND_ORIGIN", headers["Origin"]), TestClient(
+                app, base_url=headers["Origin"], headers=headers) as client:
+            data = {"email":"admin@ppa.local", "password":"TestOnlyAdmin123!", "browser":True}
+            login = "/api/auth/login"
+            self.assertNotIn("passkey_options", client.post(login, json=data).json())
+            result = client.post(login, json=dict(data, offer_passkey=True))
+            options = result.json()["passkey_options"]
+            self.assertEqual(options["authenticatorSelection"]["userVerification"], "required")
+            self.assertEqual(options["rp"]["id"], "testserver")
+            self.assertEqual(client.post(login, json=data).status_code, 200)
+            confirm = client.post("/api/security/passkeys/confirm", json={})
+            self.assertIn("berakhir", confirm.json()["detail"])
+            self.assertEqual(client.get("/api/auth/me").status_code, 200)

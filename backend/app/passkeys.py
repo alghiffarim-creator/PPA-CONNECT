@@ -103,6 +103,10 @@ def register(data: core.MfaIn, request: Request, response: Response,
              db: Session = Depends(core.db_session), user=Depends(core.current_user)):
     binding = registration_binding(request, user)
     core.reauthenticate(db, user, data.password, data.otp, "passkey_add")
+    return prepare_registration(db, user, response, binding)
+
+
+def prepare_registration(db, user, response, binding):
     saved = keys(db, user.id)
     if len(saved) >= 8:
         raise HTTPException(400, "Hapus salah satu passkey terlebih dahulu.")

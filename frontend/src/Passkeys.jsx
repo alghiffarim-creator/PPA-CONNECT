@@ -1,4 +1,4 @@
-import React, {useEffect, useState} from 'react'
+import React, {useEffect, useState, useRef} from 'react'
 import {Fingerprint, KeyRound} from 'lucide-react'
 import {browserSupportsWebAuthn, startAuthentication, startRegistration} from '@simplewebauthn/browser'
 import './passkeys.css'
@@ -90,13 +90,7 @@ export function PasskeySettings({auth, hasMfa}) {
     try {
       if (typeof action === 'string') {
         const optionsJSON = await auth(route + '/register', post(proof))
-        if (action === 'add') {
-          optionsJSON.authenticatorSelection = {...optionsJSON.authenticatorSelection, authenticatorAttachment:'platform'}
-          optionsJSON.hints = ['client-device']
-        }
-        const credential = await startRegistration({optionsJSON})
-        await auth(route + '/confirm', post(credential))
-        if (action === 'add') remember(credential.id)
+        await enroll(auth, optionsJSON, action === 'add')
         setNotice(action === 'add' ? 'Passkey aktif. Pilih Passkey di perangkat ini saat masuk.' : 'Passkey aktif. Pilih Passkey lain saat masuk.')
       } else {
         await auth(route + '/' + action + '/remove', post(proof))
@@ -134,4 +128,77 @@ export function PasskeySettings({auth, hasMfa}) {
     </form>}
     {notice && <p role="status">{notice}</p>}
   </section>
+}
+
+async function enroll(auth, optionsJSON, local) {
+  if (local) {
+    optionsJSON = {...optionsJSON, hints:['client-device'], authenticatorSelection:{
+      ...optionsJSON.authenticatorSelection, authenticatorAttachment:'platform'
+    }}
+  }
+  const credential = await startRegistration({optionsJSON})
+  await auth('/api/security/passkeys/confirm', post(credential))
+  if (local) remember(credential.id)
+}
+
+export function canOfferPasskey() {
+  return supported() && (navigator.userAgentData?.mobile ||
+    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))
+}
+
+const skipKey = uid => 'ppa.passkey-offer.skip.' + uid
+export function shouldPrompt({user, passkey_options: options}) {
+  if (!options || !canOfferPasskey()) return false
+  try { if (localStorage.getItem(skipKey(user.id))) return false } catch {}
+  const ids = localIds()
+  return !options.excludeCredentials?.some(key => ids.includes(key.id))
+}
+
+export function PasskeyOffer({options, auth, done, user, tr}) {
+  const dialog = useRef(null)
+  const device = useDevice()
+  const [busy,setBusy] = useState(false)
+  const [error,setError] = useState('')
+  const [expired,setExpired] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(()=>setExpired(true), options.timeout - 2000)
+    return ()=>clearTimeout(timer)
+  }, [options])
+  useEffect(()=>{
+    if (device !== true) return
+    const node = dialog.current
+    node.showModal()
+    return ()=>node.close()
+  }, [device])
+  function skip() {
+    if (busy) return
+    try { localStorage.setItem(skipKey(user.id), '1') } catch {}
+    done(false)
+  }
+  async function register() {
+    setBusy(true)
+    setError('')
+    try {
+      await enroll(auth, options, true)
+      done(true)
+    } catch(e) {
+      setError(explain(e))
+      if (e.status || e.name === 'InvalidStateError') setExpired(true)
+    } finally {setBusy(false)}
+  }
+  if (device !== true) return null
+  return <dialog ref={dialog} className="pk-offer" aria-labelledby="pk-title"
+      onCancel={e=>{e.preventDefault();skip()}}>
+    <div className="pk-symbol"><Fingerprint size={34}/></div>
+    <h2 id="pk-title">{tr('Daftarkan passkey di HP ini?', 'Set up a passkey on this phone?')}</h2>
+    <p>{tr('Lain kali, masuk dengan PIN, sidik jari, atau wajah sesuai dukungan HP. Gunakan HP pribadi saja.', 'Next time, use your screen lock or supported biometrics. Only set this up on your own phone.')}</p>
+    <p className="pk-account">{user.email}</p>
+    {error&&<p role="alert">{error}</p>}
+    {expired&&!busy&&<p>{tr('Lanjutkan pendaftaran melalui Pengaturan → Passkey.', 'Continue in Settings → Passkey.')}</p>}
+    {(!expired||busy)&&<button className="pk-yes" disabled={busy} onClick={register}>
+      {busy?tr('Menunggu verifikasi…','Waiting for verification…'):tr('Daftarkan passkey','Set up passkey')}
+    </button>}
+    <button disabled={busy} onClick={skip}>{tr('Nanti saja','Not now')}</button>
+  </dialog>
 }
