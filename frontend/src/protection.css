@@ -1,0 +1,10 @@
+.factor-page{height:100dvh;overflow:auto;display:grid;padding:24px 16px;background:#0c1b30;color:#d9e8ff}
+.factor-card,.factor-card form,.factor-card label{display:grid;gap:14px;min-width:0}
+.factor-card{margin:auto;width:min(100%,430px);border-radius:20px;padding:26px;background:#142943;border:1px solid #304665;line-height:1.5}
+.factor-card h1,.factor-card p{margin:0}
+.factor-card h1{font-size:25px;color:white}
+.factor-card strong,.factor-card small{color:#aacafa}
+.factor-card input,.factor-card button{width:100%;min-height:46px;border-radius:10px;padding:10px;white-space:normal;height:auto}
+.factor-card input,.factor-card .secondary{background:#0d1b30;color:white;border:1px solid #557095}
+.factor-card code{overflow-wrap:anywhere}
+.factor-card [role=alert]{color:#ffbdb9}

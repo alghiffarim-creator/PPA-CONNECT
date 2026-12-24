@@ -103,7 +103,8 @@ export function ScreenLock({auth, unlock, logout, sharing}) {
   </dialog>
 }
 
-export function SessionAlert({auth, token, openSettings}) {
+export function SessionAlert({auth, token, openSettings, admin}) {
+  const [warning,setWarning]=useState('')
   const [alert,setAlert]=useState(null)
   const dismissed=useRef('')
   useEffect(()=>{
@@ -112,6 +113,17 @@ export function SessionAlert({auth, token, openSettings}) {
       if (document.hidden || pending) return
       pending=true
       try {
+        if(admin){
+          try{
+            const d=await auth('/api/admin/protection')
+            const problems=[]
+            if(d.failures>=5)problems.push('login gagal berulang')
+            if(d.scanner!=='configured')problems.push('antivirus belum siap')
+            if([d.archive,d.media,d.recovery].some(v=>['retry','partial','disabled'].includes(v)) ||
+              (d.last_backup && Date.now()/1000-d.last_backup>46800))problems.push('backup perlu diperiksa')
+            if(active)setWarning(problems.join(', '))
+          }catch{if(active)setWarning('status perlindungan belum tersedia')}
+        }
         const sessions=await auth('/api/security/sessions')
         const here=sessions.find(s=>s.current)
         const newer=sessions.find(s=>!s.current && s.created >= (here?.created ?? 0))
@@ -122,12 +134,13 @@ export function SessionAlert({auth, token, openSettings}) {
     const id=setInterval(check,60000)
     document.addEventListener('visibilitychange',check)
     return ()=>{active=false;clearInterval(id);document.removeEventListener('visibilitychange',check)}
-  },[token])
-  if(!alert)return null
-  const hide=()=>{dismissed.current=alert.id;setAlert(null)}
+  },[token,admin])
+  if(!alert && !warning)return null
+  const hide=()=>{dismissed.current=alert?.id;setAlert(null);setWarning('')}
   return <aside className="session-alert" role="alert">
-    Ada sesi lain yang masuk pada {new Date(alert.created*1000).toLocaleString('id-ID')}.
-    <button onClick={()=>{hide();openSettings()}}>Periksa sesi</button>
+    {warning&&<span>Perhatian admin · {warning}.</span>}
+    {alert&&<span>Ada sesi lain yang masuk pada {new Date(alert.created*1000).toLocaleString('id-ID')}.</span>}
+    <button onClick={()=>{hide();openSettings()}}>{warning?'Buka keamanan':'Periksa sesi'}</button>
     <button onClick={hide}>Tutup</button>
   </aside>
 }

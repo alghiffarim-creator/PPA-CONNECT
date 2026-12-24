@@ -22,7 +22,8 @@ INDEX = ROOT+'snapshots/'
 PARTS = ROOT+'parts/'
 CHUNK = 700_000
 PHOTO_TYPES = {'.jpeg','.jpg','.webp','.png','.gif'}
-state = history = media = 'disabled'
+state = history = media = recovery = 'disabled'
+last_verified = 0
 log = logging.getLogger('uvicorn.error')
 
 
@@ -232,8 +233,43 @@ class Archive:
                 self.s3.delete_object(Bucket=self.bucket,Key=key)
 
 
+def recovery_store(cipher):
+    import boto3
+    from botocore.config import Config
+    def setting(key):
+        return os.environ['PPA_RECOVERY_'+key]
+    endpoint = setting('ENDPOINT').rstrip('/')
+    if endpoint != 'https://t3.storageapi.dev':
+        raise ValueError('Unexpected recovery endpoint')
+    client = boto3.client('s3',endpoint_url=endpoint,region_name=setting('REGION'),
+        aws_access_key_id=setting('ACCESS_KEY_ID'),aws_secret_access_key=setting('SECRET_ACCESS_KEY'),
+        config=Config(signature_version='s3v4',s3={'addressing_style':'virtual'},
+            request_checksum_calculation='when_required',response_checksum_validation='when_required',
+            connect_timeout=5,read_timeout=25,retries={'total_max_attempts':2}))
+    destination = Archive(client,cipher)
+    destination.bucket = setting('BUCKET')
+    return destination
+
+
+def replicate(source, destination, current, now):
+    # Copy only ciphertext. No active files or database secrets are sent to the mirror.
+    index = source.manifest(current)
+    existing = {row['Key'] for row in destination.listing(PARTS)}
+    for part in set(references(index)):
+        if not re.fullmatch('[0-9a-f]{64}',part):
+            raise ValueError('invalid reference')
+        key = PARTS+part
+        if key not in existing:
+            destination.put(key, source.get(key,999999))
+    destination.verify(index)
+    destination.put(current,source.get(current,32*1024**2))
+    if destination.manifest(current)!=index:
+        raise RuntimeError('incomplete replica')
+    destination.prune(now,current)
+
+
 def run(engine,tables,archive,now,check_history=True):
-    global history,media,state
+    global history,media,state,recovery,last_verified
     stamp = datetime.fromtimestamp(now, timezone.utc)
     slot = INDEX+stamp.strftime('%Y%m%d')+('-00' if stamp.hour<12 else '-12')
     with engine.begin() as guard:
@@ -254,7 +290,16 @@ def run(engine,tables,archive,now,check_history=True):
         complete = archive.snapshot(engine,current)
         media = 'verified' if complete else 'partial'
         state = 'verified'
+        last_verified = int(time.time())
         archive.prune(now,current)
+        if os.getenv('PPA_RECOVERY_BUCKET'):
+            recovery = 'copying'
+            try:
+                replicate(archive,recovery_store(archive.cipher),current,now)
+                recovery = media
+            except Exception as exc:
+                recovery = 'retry'
+                log.error('PPA mirror failed (%s)',type(exc).__name__)
 
 
 def worker(engine,tables):
@@ -265,7 +310,8 @@ def worker(engine,tables):
             archive = Archive(storage.s3_client(),Fernet(os.environ['PPA_BACKUP_KEY']))
             run(engine,tables,archive,now,history!='verified')
             log.info('PPA database verified, media status %s',media)
-            time.sleep(max(1,(int(now//43200)+1)*43200-time.time()))
+            delay = max(1,(int(now//43200)+1)*43200-time.time())
+            time.sleep(min(delay,900) if recovery=='retry' else delay)
         except Exception as exc:
             state = media = 'retry'
             log.error('PPA backup failed (%s), retry in 15 minutes',type(exc).__name__)

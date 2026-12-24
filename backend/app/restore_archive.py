@@ -51,9 +51,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('slot',help='UTC YYYYMMDD-00 or YYYYMMDD-12, optional -before and -kb')
     parser.add_argument('output',type=Path)
+    parser.add_argument('--recovery',action='store_true',help='Read from the secondary bucket')
     args = parser.parse_args()
     if not re.fullmatch(r'\d{8}-(00|12)(-before)?(-kb)?',args.slot):
         parser.error('Invalid backup slot')
     os.umask(0o077)
-    extract(backup.Archive(storage.s3_client(),Fernet(os.environ['PPA_BACKUP_KEY'])),
+    cipher = Fernet(os.environ['PPA_BACKUP_KEY'])
+    extract(backup.recovery_store(cipher) if args.recovery else backup.Archive(storage.s3_client(),cipher),
             backup.INDEX+args.slot+'.fernet', args.output)

@@ -245,7 +245,9 @@ def decode_token(token: str):
         return payload
     except Exception: raise HTTPException(401, "Sesi tidak valid atau sudah berakhir")
 
-def valid_session(db, uid, sid):
+def valid_session(db, uid, sid, *, enrollment=False):
+    if sid and sid.startswith('setup-') and not enrollment:
+        return False
     if not sid: return False  # Sign in again after upgrading; old tokens cannot be revoked individually.
     row = db.get(LoginSession, sid)
     return bool(row and row.user_id == uid and not row.revoked and row.expires > time.time())
@@ -253,18 +255,38 @@ def valid_session(db, uid, sid):
 def audit(db, uid, action, target=""):
     db.add(AuditEvent(actor_id=uid,action=action,target=str(target)[:150],created=int(time.time())))
 
-def session_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(session_credentials), db: Session = Depends(db_session)):
+def session_user(request: Request, creds: Optional[HTTPAuthorizationCredentials] = Depends(session_credentials), db: Session = Depends(db_session)):
     if not creds: raise HTTPException(401, "Silakan login")
     payload = decode_token(creds.credentials)
+    if payload.get("sid","").startswith("field-") and (request is None or request.url.path not in {
+        "/api/field/me/radius"+suffix for suffix in ("","/start","/inside","/stop","/reply")
+    } | {"/api/auth/logout"}):
+        raise HTTPException(403,"Sesi ini khusus Radar.")
     user = db.get(User, int(payload["sub"]))
     if not user or not user.active or not valid_session(db, user.id, payload.get("sid")): raise HTTPException(401, "Akun atau sesi tidak aktif")
     return user
 
-def current_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(session_credentials), db: Session = Depends(db_session)):
-    user = session_user(creds, db)
+def current_user(request: Request, creds: Optional[HTTPAuthorizationCredentials] = Depends(session_credentials), db: Session = Depends(db_session)):
+    user = session_user(request, creds, db)
     if session_guard.locked(db, decode_token(creds.credentials)["sid"]):
         raise HTTPException(423, "Layar terkunci.")
     return user
+
+def enrollment_user(request: Request, creds=Depends(session_credentials), db=Depends(db_session)):
+    if not creds:
+        raise HTTPException(401,"Masuk kembali untuk mendaftar.")
+    payload = decode_token(creds.credentials)
+    sid = payload.get("sid","")
+    if not sid.startswith("setup-"):
+        return current_user(request, creds, db)
+    if request.headers.get('authorization') or not valid_session(db,payload['sub'],sid,enrollment=True):
+        raise HTTPException(401,"Pendaftaran berakhir. Masuk kembali.")
+    user = db.query(User).filter_by(id=payload['sub'],active=True).with_for_update().first()
+    if not user:
+        raise HTTPException(401,"Akun tidak aktif.")
+    passkeys.check_enrollment(db,user,creds.credentials)
+    return user
+
 
 def admin_only(user: User = Depends(current_user)):
     if user.role != "admin": raise HTTPException(403, "Khusus administrator")
@@ -384,7 +406,7 @@ def android_radar_download(user: User = Depends(current_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.5","history":cloud_backup.history,"media":cloud_backup.media,
+    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.6","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
             "archive":cloud_backup.state,"file_checks":compact_av.ready() if compact_av.enabled() else None}
 
 @app.post("/api/auth/login")
@@ -423,6 +445,17 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         if not consume_factor(db,mfa,data.otp):
             audit(db,user.id,'mfa_failed',user.id);db.commit()
             raise HTTPException(401,'Kode verifikasi tidak valid atau telah digunakan.')
+    protected = bool(mfa and mfa.secret)
+    if cloud.CLOUD and not protected:
+        if not data.browser:
+            if not data.otp:
+                raise HTTPException(428,"Ambil kode Radar di Pengaturan web setelah masuk dengan passkey.")
+            if not field_access.consume(db,user.id,data.otp):
+                audit(db,user.id,"radar_code_failed"); db.commit()
+                raise HTTPException(401,"Kode Radar salah atau sudah berakhir.")
+            protected = True
+        elif passkeys.keys(db,user.id):
+            raise HTTPException(403,"Gunakan tombol Passkey untuk masuk. Jika perangkat hilang, hubungi admin.")
     login_accounts.clear(account_key)
     if temporary:
         user.password_hash = hash_password(data.new_password)
@@ -435,7 +468,7 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         if changed != 1:
             raise HTTPException(409, "Silakan ulangi login.")
         audit(db, user.id, "password_hash_upgrade", user.id)
-    return issue_session(db, user, request, response, data.browser, data.offer_passkey, verified=bool(mfa and mfa.secret))
+    return issue_session(db, user, request, response, data.browser, data.offer_passkey, verified=protected)
 
 
 def issue_session(db, user, request, response, browser, offer_passkey=False, verified=False):
@@ -444,12 +477,23 @@ def issue_session(db, user, request, response, browser, offer_passkey=False, ver
             previous=decode_token(request.cookies[ent.COOKIE]);old=db.get(LoginSession,previous.get('sid'))
             if old and old.user_id==previous['sub']:old.revoked=True
         except HTTPException:pass
-    sid=secrets.token_hex(24); now=int(time.time())
-    db.add(LoginSession(id=sid,user_id=user.id,device=request.headers.get('user-agent','Unknown')[:250],created=now,expires=now+43200))
-    audit(db,user.id,'login',user.id);db.commit()
+    setup = cloud.CLOUD and browser and not verified
+    scope = 'setup-' if setup else 'field-' if cloud.CLOUD and not browser else ''
+    sid=scope+secrets.token_hex(24); now=int(time.time())
+    lifetime = 600 if setup else 43200
+    db.add(LoginSession(id=sid,user_id=user.id,device=request.headers.get('user-agent','Unknown')[:250],created=now,expires=now+lifetime))
+    audit(db,user.id,'enrollment_start' if setup else 'radar_login' if scope else 'login',user.id);db.commit()
     token=make_token(user,sid,verified)
     if browser:
-        response.set_cookie(ent.COOKIE,token,max_age=43200,path='/',secure=True,httponly=True,samesite='strict')
+        response.set_cookie(ent.COOKIE,token,max_age=lifetime,path='/',secure=True,httponly=True,samesite='strict')
+        if setup:
+            result = {'enrollment_required':True,'uid':user.id}
+            try:
+                binding = ('register', passkeys.origin(request), user.id, sid)
+                result['options'] = passkeys.prepare_registration(db,user,response,binding)
+            except HTTPException:
+                pass
+            return result
         result = {'user': user_dict(user), 'session': 'cookie'}
         if offer_passkey and (verified or not passkeys.needs_trusted_session(db, user)):
             # Only a just-completed password login (including MFA, if enabled).
@@ -741,7 +785,7 @@ async def upload_db(creds, operation, stored=None):
     def run(db):
         if stored:
             sql_event.listen(db, "after_commit", on_commit, once=True)
-        return operation(db, current_user(creds, db))
+        return operation(db, current_user(None, creds, db))
     try:
         async with asynccontextmanager(db_session)() as db:
             return await run_in_threadpool(run, db)
@@ -792,7 +836,7 @@ def download_attachment(attachment_id: int, request: Request, db: Session = Depe
 def socket_packet(uid, payload, data):
     with SessionLocal() as db:
         user = db.get(User, uid)
-        if not user or not user.active or payload["exp"] <= time.time() or not valid_session(db,uid,payload.get("sid")):
+        if payload.get("sid","").startswith("field-") or not user or not user.active or payload["exp"] <= time.time() or not valid_session(db,uid,payload.get("sid")):
             raise HTTPException(401, "Akun tidak aktif")
         if session_guard.locked(db, payload["sid"]):
             raise HTTPException(423, "Layar terkunci.")
@@ -1413,7 +1457,7 @@ class MfaIn(BaseModel):
     otp:str=''
 
 @app.post('/api/security/mfa/setup')
-def mfa_setup(data:MfaIn,creds=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(current_user)):
+def mfa_setup(data:MfaIn,creds=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(enrollment_user)):
     passkeys.check_enrollment(db, user, creds.credentials)
     enforce_limit(actions,(user.id,'mfa_setup'),5,300)
     if not verify_password(data.password,user.password_hash):raise HTTPException(400,'Password saat ini salah.')
@@ -1424,7 +1468,7 @@ def mfa_setup(data:MfaIn,creds=Depends(session_credentials),db:Session=Depends(d
     db.commit();return {'secret':secret,'expires_in':600,'issuer':'PPA CONNECT','account':user.email}
 
 @app.post('/api/security/mfa/confirm')
-def mfa_confirm(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(current_user)):
+def mfa_confirm(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(enrollment_user)):
     passkeys.check_enrollment(db, user, creds.credentials)
     enforce_limit(actions,(user.id,'mfa_confirm'),5,300)
     if not verify_password(data.password,user.password_hash):raise HTTPException(400,'Password saat ini salah.')
@@ -1436,12 +1480,14 @@ def mfa_confirm(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_cr
     count=db.query(AccountMFA).filter_by(user_id=user.id,secret='',pending=row.pending).update({'secret':row.pending,'pending':'','pending_until':0,'last_step':step,'recovery':hashed},synchronize_session=False)
     if count!=1:raise HTTPException(409,'Pengaturan berubah. Periksa ulang.')
     sid=decode_token(creds.credentials).get('sid');db.query(LoginSession).filter(LoginSession.user_id==user.id,LoginSession.id!=sid).update({'revoked':True})
+    if sid.startswith('setup-'):
+        db.get(LoginSession,sid).revoked=True
     audit(db,user.id,'mfa_enable',user.id);db.commit();return {'enabled':True,'recovery_codes':codes}
 
 @app.post('/api/security/mfa/disable')
 def mfa_disable(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(current_user)):
     row=db.get(AccountMFA,user.id)
-    if cloud.CLOUD and user.role in ("admin", "department_admin"):
+    if cloud.CLOUD:
         if not passkeys.keys(db, user.id) or not decode_token(creds.credentials).get("verified"):
             raise HTTPException(403, "Daftarkan passkey dan login ulang sebelum mengganti 2FA.")
     if not row or not row.secret:raise HTTPException(400,'2FA belum aktif.')
@@ -1479,7 +1525,7 @@ from . import calls
 from . import productivity
 from . import radar
 from . import radius
-from . import sealed
+from . import sealed, field_access
 from . import passkeys
 from . import session_guard
 

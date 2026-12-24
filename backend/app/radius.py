@@ -7,11 +7,11 @@ from time import monotonic, time
 from dataclasses import dataclass, asdict, field
 from threading import Lock
 
-from fastapi import Depends, HTTPException, Response
+from fastapi import BackgroundTasks, Depends, HTTPException, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
-from .main import session_user, current_user, db_session, decode_token, session_credentials, valid_session
+from .main import SessionLocal, audit, session_user, current_user, db_session, decode_token, session_credentials, valid_session
 from . import radar, site_projection, wara
 from .radar import FieldShift, SITE, app, shift_status
 
@@ -190,8 +190,15 @@ def check_window(data, shift, now=None):
     return seconds
 
 
+def log_share(uid, action, shift_id):
+    # Record a change in sharing consent, never coordinates, tracks or session keys.
+    with SessionLocal() as db:
+        audit(db,uid,action,f"{SITE}/{shift_id}")
+        db.commit()
+
+
 @app.post(PATH + "/start")
-async def start(data: Begin, unlocked=Depends(current_user), shift=Depends(my_shift), creds=Depends(session_credentials)):
+async def start(data: Begin, background: BackgroundTasks, unlocked=Depends(current_user), shift=Depends(my_shift), creds=Depends(session_credentials)):
     now = radar.site_now()
     seconds = check_window(data, shift, now)
     delay = min(seconds, TTL)
@@ -214,6 +221,7 @@ async def start(data: Begin, unlocked=Depends(current_user), shift=Depends(my_sh
         record.until = record.deadline + duration - delay
     with _lock:
         store((shift.id, shift.user_id), record, delay)
+    background.add_task(log_share,shift.user_id,"radar_start",shift.id)
     return {"key": record.key, "seconds": seconds, **timing}
 
 
@@ -312,6 +320,8 @@ def request_check(data: RequestCheck, admin=Depends(radar.site_admin), db=Depend
                 or "sent" in ep or not valid_session(db, shift.user_id, record.session)):
             raise HTTPException(409, "Konfirmasi sudah diminta atau posisi berubah.")
         ep.update(sent=monotonic(), reason=data.reason)
+    audit(db,admin.id,'radar_confirmation_requested',f'{SITE}/{shift.id}')
+    db.commit()
     return {"queued": True}
 
 
@@ -330,10 +340,11 @@ async def reply(data: Reply, unlocked=Depends(current_user), shift=Depends(my_sh
 
 
 @app.post(PATH + "/stop")
-async def stop(data: Stop, user=Depends(session_user)):
+async def stop(data: Stop, background: BackgroundTasks, user=Depends(session_user)):
     key = (data.shift, user.id)
     with _lock:
         old = _active.get(key)
         if old and old.key == data.key:
             _active.pop(key)
+            background.add_task(log_share,user.id,"radar_stop",data.shift)
     return {"stopped": True}

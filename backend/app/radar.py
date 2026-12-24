@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from fastapi import Depends, HTTPException, Response
 
-from .main import Base, User, admin_only, app, audit, current_user, db_session
+from .main import Base, User, account_admin, app, audit, current_user, db_session
 
 from . import wara
 
@@ -48,7 +48,7 @@ def can_preview_wara(user):
 
 
 @app.get("/api/admin/field/wara-preview/plan")
-def wara_preview(response: Response, user=Depends(admin_only)):
+def wara_preview(response: Response, user=Depends(account_admin)):
     if wara.LIVE or not can_preview_wara(user):
         raise HTTPException(403, "Akses pratinjau Wara diperlukan.")
     response.headers["Cache-Control"] = "private, no-store"
@@ -65,7 +65,7 @@ def wara_preview(response: Response, user=Depends(admin_only)):
 
 
 @app.get("/api/admin/field/mess-wara/plan")
-def live_plan(response: Response, user=Depends(admin_only)):
+def live_plan(response: Response, user=Depends(account_admin)):
     if not wara.LIVE or not has_access(user):
         raise HTTPException(403, "Akses radar Wara diperlukan.")
     response.headers["Cache-Control"] = "private, no-store"
@@ -97,7 +97,7 @@ def site_now():
     return datetime.now(WITA)
 
 
-def site_admin(site: str, response: Response, user=Depends(admin_only)):
+def site_admin(site: str, response: Response, user=Depends(account_admin)):
     if site != SITE or not has_access(user):
         raise HTTPException(403, "Akses Live Radar untuk site ini diperlukan.")
     response.headers["Cache-Control"] = "private, no-store"
@@ -145,6 +145,14 @@ def overview(day: date | None = None, admin=Depends(site_admin), db: Session = D
             .filter(FieldShift.site == SITE, FieldShift.day == day, User.active.is_(True))
             .order_by(FieldShift.start, User.name).all())
     sessions = radar_sessions(rows, db)
+    # Deduplicate map polling. No position, coordinates or device identifiers.
+    from .main import AuditEvent
+    import time
+    target = f"{SITE}/{day}"
+    if not db.query(AuditEvent.id).filter_by(actor_id=admin.id,action='radar_view',target=target).filter(
+            AuditEvent.created > time.time()-300).first():
+        audit(db,admin.id,'radar_view',target)
+        db.commit()
     asset = Path(__file__).parent / "assets" / "PPA_Tanjung_Site_Map.svg"
     return {
         "day": day, "today": now.date(), "clock": now.strftime("%H:%M"),

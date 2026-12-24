@@ -58,7 +58,7 @@ export function PasskeyLogin({auth, busy, setBusy, setError, complete, tr}) {
           <Fingerprint size={22}/>{tr('Passkey di perangkat ini','Passkey on this device')}
         </button>
         <small>{tr('PIN atau biometrik yang diizinkan perangkat.', 'Use your screen lock or supported biometrics.')}</small>
-        {!localIds().length && <small>{tr('Baru pertama kali? Masuk dengan password, lalu buka Pengaturan → Passkey.', 'First time? Sign in with your password, then open Settings → Passkey.')}</small>}
+        {!localIds().length && <small>{tr('Baru pertama kali? Masuk dengan password, lalu daftarkan passkey.', 'First time? Sign in with your password, then register a passkey.')}</small>}
       </>}
     <button className="pk-other" type="button" disabled={busy} onClick={()=>signIn(false)}>
       {tr('Passkey lain atau kunci keamanan','Other passkey or security key')}
@@ -130,7 +130,7 @@ export function PasskeySettings({auth, hasMfa}) {
   </section>
 }
 
-async function enroll(auth, optionsJSON, local) {
+export async function enroll(auth, optionsJSON, local) {
   if (local) {
     optionsJSON = {...optionsJSON, hints:['client-device'], authenticatorSelection:{
       ...optionsJSON.authenticatorSelection, authenticatorAttachment:'platform'

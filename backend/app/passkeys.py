@@ -83,8 +83,10 @@ def finish(request, response, binding):
 
 
 def needs_trusted_session(db, user):
-    return (core.cloud.CLOUD and user.role in ("admin", "department_admin")
-            and db.query(Passkey.id).filter_by(uid=user.id).first() is not None)
+    if not core.cloud.CLOUD:
+        return False
+    mfa = db.get(core.AccountMFA,user.id)
+    return bool((mfa and mfa.secret) or db.query(Passkey.id).filter_by(uid=user.id).first())
 
 
 def check_enrollment(db, user, token):
@@ -110,7 +112,7 @@ def listing(db: Session = Depends(core.db_session), user=Depends(core.current_us
 
 @app.post("/api/security/passkeys/register")
 def register(data: core.MfaIn, request: Request, response: Response,
-             db: Session = Depends(core.db_session), user=Depends(core.current_user)):
+             db: Session = Depends(core.db_session), user=Depends(core.enrollment_user)):
     binding = registration_binding(request, user)
     check_enrollment(db, user, request.cookies[core.ent.COOKIE])
     core.reauthenticate(db, user, data.password, data.otp, "passkey_add")
@@ -155,17 +157,20 @@ def verify(payload, site, challenge, key=None):
 
 @app.post("/api/security/passkeys/confirm")
 def confirm(payload: dict, request: Request, response: Response,
-            db: Session = Depends(core.db_session), user=Depends(core.current_user)):
+            db: Session = Depends(core.db_session), user=Depends(core.enrollment_user)):
     binding = registration_binding(request, user)
     check_enrollment(db, user, request.cookies[core.ent.COOKIE])
     challenge, handle = finish(request, response, binding)
     result = verify(payload, binding[1], challenge)
     db.query(core.User).filter_by(id=user.id).with_for_update().one()
     db.expire_all()
-    if not user.active or not core.valid_session(db, user.id, binding[3]) or len(keys(db, user.id)) >= 8:
+    check_enrollment(db, user, request.cookies[core.ent.COOKIE])
+    if not user.active or not core.valid_session(db, user.id, binding[3],enrollment=True) or len(keys(db, user.id)) >= 8:
         raise HTTPException(403, "Sesi atau batas passkey berubah.")
     db.add(Passkey(uid=user.id, handle=handle, credential=bytes_to_base64url(result.credential_id),
                    public_key=result.credential_public_key, counter=result.sign_count, created=int(time.time())))
+    if binding[3].startswith('setup-'):
+        db.query(core.LoginSession).filter_by(user_id=user.id).filter(core.LoginSession.id.like('setup-%')).update({'revoked':True},synchronize_session=False)
     core.audit(db, user.id, "passkey_add", user.id)
     try:
         db.commit()
@@ -181,6 +186,10 @@ def remove(kid: int, data: core.MfaIn, request: Request,
     binding = registration_binding(request, user)
     check_enrollment(db, user, request.cookies[core.ent.COOKIE])
     core.reauthenticate(db, user, data.password, data.otp, "passkey_remove")
+    db.query(core.User.id).filter_by(id=user.id).with_for_update().one()
+    factor = db.get(core.AccountMFA,user.id)
+    if core.cloud.CLOUD and not (factor and factor.secret) and len(keys(db,user.id))<=1:
+        raise HTTPException(403,"Tambahkan metode verifikasi lain sebelum menghapus passkey terakhir.")
     if not db.query(Passkey).filter_by(uid=user.id, id=kid).delete():
         raise HTTPException(404, "Passkey tidak ditemukan.")
     db.query(core.LoginSession).filter(core.LoginSession.user_id == user.id,
