@@ -8,7 +8,7 @@ from app import main as m, email_otp as otp
 
 class EmailLogin(unittest.TestCase):
     def setUp(self):
-        self.client = self.enterContext(TestClient(app, base_url='https://testserver',
+        self.client = self.enterContext(TestClient(app, client=('192.0.2.89', 443), base_url='https://testserver',
             headers={'X-PPA-Client':'web','Origin':'https://testserver'}))
         self.enterContext(patch.object(m.cloud,'CLOUD',True))
         self.enterContext(patch.dict(os.environ,RESEND_API_KEY='test-only',PPA_EMAIL_FROM='sender@example.test'))
