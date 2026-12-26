@@ -1,3 +1,4 @@
+from fastapi.testclient import TestClient
 import unittest
 from unittest.mock import patch
 from test_messaging import app
@@ -24,7 +25,7 @@ class Operational(unittest.TestCase):
         self.assertTrue(s.status()['last_delivery'])
 
     def test_clear_pending(self):
-        with m.SessionLocal() as db:
+        with TestClient(app), m.SessionLocal() as db:
             uid = 912345
             db.add(m.email_otp.Challenge(uid=uid,nonce='test',digest='sample',issued=10,attempts=0))
             db.add(m.field_access.Pairing(uid=uid,sid='old',digest='sample',expires=10))
