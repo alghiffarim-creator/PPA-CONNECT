@@ -275,7 +275,12 @@ function App(){
  {emailReady===false?<small>{tr('OTP email belum aktif. Pengirim email belum dikonfigurasi.','Email OTP is unavailable until a sender is configured.')}</small>:
  <button type="submit" value="send-email" formNoValidate={!!mailChallenge} disabled={busy||!!resendAt}><Mail size={18}/>{resendAt?tr('Kirim ulang setelah 1 menit','Resend after 1 minute'):mailChallenge?tr('Kirim ulang kode','Resend code'):tr('Kirim OTP ke email','Send email OTP')}</button>}
  {mailChallenge&&<button type="button" className="pk-other" disabled={busy} onClick={cancelMail}>{tr('Kembali ke login biasa','Back to sign in')}</button>}
- </div>}</form>{error&&<p className="error" role="alert">{error}</p>}<div className="login-tools">{tools}</div><small className="login-security"><Shield size={13}/>{tr('Akses terbatas untuk karyawan PPA','Restricted to PPA employees')}</small></section></main>;
+ </div>}</form>{error&&<p className="error" role="alert">{error}</p>}<div className="login-tools">{tools}</div><small className="login-security"><Shield size={13}/>{tr('Akses terbatas untuk karyawan PPA','Restricted to PPA employees')}</small>
+ <nav className="login-policies" aria-label={tr('Informasi layanan','Service information')}>
+   <a href="/about.html" target="_blank" rel="noopener">{tr('Tentang','About')}</a>
+   <a href="/privacy.html" target="_blank" rel="noopener">{tr('Kebijakan Privasi','Privacy Policy')}</a>
+   <a href="/terms.html" target="_blank" rel="noopener">{tr('Ketentuan Layanan','Terms of Service')}</a>
+ </nav></section></main>;
  function openPage(id, card, filter = 'active') {
    if (card) captureCard(card);
    if (id === 'directory') setDirectoryFilter(filter);

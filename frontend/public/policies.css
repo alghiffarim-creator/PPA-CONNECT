@@ -1,0 +1,31 @@
+:root{font:17px/1.7 system-ui,sans-serif;color:#283f56;background:#f3f7fc;overflow-wrap:anywhere}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+header{background:#10233d;color:white;border-bottom:4px solid #3685ff}
+.bar,main,footer{width:min(1040px,92%);margin:auto}
+.bar,nav,.brand,footer{display:flex;align-items:center;gap:1.25rem;flex-wrap:wrap}
+.bar,footer{justify-content:space-between;padding:1.1rem 0}
+.brand{font-weight:800;letter-spacing:.04em;text-decoration:none;gap:.75rem}
+.brand img{width:46px;height:46px;object-fit:contain;border-radius:12px;background:white;padding:3px}
+nav,aside,footer{font-size:.89rem}
+nav a,.brand{color:inherit}
+nav a[aria-current]{color:#a4cdff;text-decoration-thickness:2px}
+a{color:#1155a5;text-underline-offset:.22em}
+a:focus-visible{outline:3px solid #ed9526;outline-offset:4px}
+main{padding:clamp(2rem,5vw,4rem) 0}
+small{color:#15579e;font-weight:750;letter-spacing:.12em;text-transform:uppercase}
+h1,h2{line-height:1.2;color:#10233d}
+h1{font-size:clamp(2rem,5vw,3.3rem);letter-spacing:-.045em;margin:.5rem 0 1rem}
+h2{font-size:1.3rem;letter-spacing:-.02em;margin-bottom:.65rem}
+.intro{max-width:66ch;font-size:1.07rem}
+.layout{display:grid;grid-template-columns:24% 1fr;gap:4%;align-items:start;margin-top:2.2rem}
+aside{position:sticky;top:1rem;display:grid;gap:.6rem;padding:.75rem 0}
+aside a{text-decoration:none}
+aside a:hover{text-decoration:underline}
+article{background:white;border:1px solid #d8e4f1;border-radius:18px;padding:0 clamp(1.1rem,4vw,2.4rem)}
+section{padding:1.55rem 0;scroll-margin-top:1rem}
+section+section,footer{border-top:1px solid #d8e4f1}
+p+p{margin-top:.8rem}
+.cta{display:inline-block;margin-top:1rem;padding:.6rem 1.2rem;background:#145aba;color:white;font-weight:650;border-radius:.6rem;text-decoration:none}
+@media(max-width:760px){:root{font-size:16px}.layout{display:block;margin-top:1rem}aside{position:static;margin-bottom:1rem;gap:.3rem}nav{gap:.85rem}.bar{gap:.65rem}footer{gap:.7rem}}
+@media print{header,aside,footer,.cta{display:none}.layout{display:block}article{border:0;padding:0}main{width:100%;padding:0}h2{break-after:avoid}section{padding:1rem 0}}
