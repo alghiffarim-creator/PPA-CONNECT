@@ -279,8 +279,8 @@ export function EmployeeCount({id, count, enabled, className}) {
   </motion.span>;
 }
 
-export function LoginButton({busy, enabled, tr}) {
-  const label = busy ? tr('Sedang masuk…', 'Signing in…') : tr('Masuk', 'Sign in');
+export function LoginButton({busy, enabled, tr, actionLabel}) {
+  const label = busy ? tr('Sedang masuk…', 'Signing in…') : actionLabel || tr('Masuk', 'Sign in');
   const compact = busy && enabled;
   return <motion.button
     className="primary login-submit" type="submit" disabled={busy}
