@@ -102,3 +102,71 @@ class MailTransport(unittest.TestCase):
         client.getresponse.return_value.status=403
         with self.assertRaises(RuntimeError):
             otp.deliver('staff@example.test','000002')
+
+
+@patch.dict(os.environ, PPA_EMAIL_PROVIDER='gmail', PPA_EMAIL_FROM='sender@gmail.com',
+            GMAIL_CLIENT_ID='desktop-test', GMAIL_CLIENT_SECRET='test&secret',
+            GMAIL_REFRESH_TOKEN='test-refresh', RESEND_API_KEY='test-resend')
+class GmailTransport(unittest.TestCase):
+    @patch('app.email_otp.http.client.HTTPSConnection')
+    def test_gmail_send(self, https):
+        import json, base64, email
+        from email.policy import default
+        from urllib.parse import parse_qs
+        from unittest.mock import MagicMock
+        token, mail = MagicMock(), MagicMock()
+        https.side_effect = [token, mail]
+        for conn in (token, mail):
+            conn.getresponse.return_value.status = 200
+        token.getresponse.return_value.read.return_value = b'{"access_token":"short"}'
+        mail.getresponse.return_value.read.return_value = b'{"id":"accepted"}'
+        otp.deliver('staff@example.org', '012345')
+        self.assertEqual([c.args[0] for c in https.call_args_list],
+                         ['oauth2.googleapis.com', 'gmail.googleapis.com'])
+        args = token.request.call_args.args
+        self.assertEqual(args[:2], ('POST','/token'))
+        self.assertEqual(parse_qs(args[2])['client_secret'], ['test&secret'])
+        self.assertNotIn('012345',args[2])
+        req = mail.request.call_args
+        self.assertEqual(req.args[:2],('POST','/gmail/v1/users/me/messages/send'))
+        self.assertEqual(req.kwargs['headers']['Authorization'], 'Bearer short')
+        msg = email.message_from_bytes(base64.urlsafe_b64decode(json.loads(req.args[2])['raw']),policy=default)
+        self.assertEqual(msg['To'],'staff@example.org')
+        self.assertEqual(msg['From'],'PPA CONNECT <sender@gmail.com>')
+        self.assertIn('012345',msg.get_content())
+        self.assertNotIn('test-refresh',msg.as_string())
+        for conn in (token,mail):
+            conn.close.assert_called_once()
+
+    @patch('app.email_otp.http.client.HTTPSConnection')
+    def test_no_fallback(self, https):
+        for bad in ({'GMAIL_REFRESH_TOKEN':''},{'PPA_EMAIL_PROVIDER':'typo'},
+                    {'PPA_EMAIL_FROM':'sender@gmail.com\nBcc: hidden@example.org'}):
+            with patch.dict(os.environ,bad):
+                self.assertFalse(otp.ready())
+                with self.assertRaises(RuntimeError):
+                    otp.deliver('staff@example.org','123456')
+        https.assert_not_called()
+        https.return_value.getresponse.return_value.status = 400
+        with self.assertRaises(RuntimeError):
+            otp.deliver('staff@example.org','123456')
+        self.assertEqual(https.call_count,1)
+
+    @patch('app.email_otp.google_post')
+    def test_scope_and_delivery_failure(self, post):
+        post.return_value={'access_token':'test','scope':'unrelated'}
+        with self.assertRaises(RuntimeError):
+            otp.deliver('staff@example.org','123456')
+        self.assertEqual(post.call_count,1)
+        post.side_effect=[{'access_token':'test','scope':otp.GMAIL_SCOPE},{}]
+        with self.assertRaises(RuntimeError):
+            otp.deliver('staff@example.org','123456')
+
+    @patch.dict(os.environ, PPA_GMAIL_SELF_TEST='local-test-310')
+    @patch('app.email_otp.gmail_send')
+    def test_self_test_once_to_sender(self, send):
+        with TestClient(app):
+            otp.self_test()
+            otp.self_test()
+        send.assert_called_once()
+        self.assertEqual(send.call_args.args[:2],('sender@gmail.com', 'sender@gmail.com'))

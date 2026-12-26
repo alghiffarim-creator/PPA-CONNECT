@@ -180,7 +180,7 @@ class AccountMFA(Base):
     pending_until = Column(Integer, nullable=False, default=0)
     recovery = Column(Text, nullable=False, default='[]')
     last_step = Column(Integer, nullable=False, default=-1)
-app = FastAPI(title="PPA CONNECT API", version="3.0.9", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
+app = FastAPI(title="PPA CONNECT API", version="3.0.10", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
 
 
 @app.exception_handler(RequestValidationError)
@@ -415,6 +415,9 @@ def background_protection():
         import threading
         threading.Thread(target=compact_av.worker,daemon=True).start()
     cloud_backup.start(engine,[Message.__table__,GroupPost.__table__])
+    if cloud.CLOUD and os.getenv('PPA_GMAIL_SELF_TEST'):
+        import threading
+        threading.Thread(target=email_otp.self_test, daemon=True).start()
 
 
 RADAR_APK_SHA256 = "9fb4a34a1d55c362a3a8c44f9571639f4c35804cae5ab70fc62090d51b923afa"
@@ -432,7 +435,7 @@ def android_radar_download(user: User = Depends(current_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.9","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
+    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.10","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
             "archive":cloud_backup.state,"backup_fresh":cloud_backup.fresh(),
             "email_otp":email_otp.ready(), "scanner_stale":compact_av.stale(), "file_checks":compact_av.ready() if compact_av.enabled() else None}
 
@@ -1473,7 +1476,7 @@ def push_test(data:PushEndpointIn,creds:HTTPAuthorizationCredentials=Depends(ses
 
 @app.get('/api/security/status')
 def security_status(db:Session=Depends(db_session),user:User=Depends(current_user),creds=Depends(session_credentials)):
-    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.9", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
+    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.10", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
             "login_window_seconds":300, "push_library":push_transport.transport_available(),
             "legacy_password_hash":not user.password_hash.startswith(ARGON_PREFIX)}
 

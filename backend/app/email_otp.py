@@ -1,8 +1,13 @@
-"""Short-lived browser login challenges, delivered over the Resend HTTPS API."""
+"""Short-lived browser login challenges, delivered over Resend or Gmail API."""
+import base64
+from email.message import EmailMessage
+from email.policy import SMTP
+from urllib.parse import urlencode
 import hashlib
 import hmac
 import http.client
 import json
+import logging
 import os
 import re
 import secrets
@@ -26,23 +31,76 @@ def address(value):
     return bool(re.fullmatch(r"[a-zA-Z0-9._%+'-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,63}", value))
 
 
+GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.send'
+
+
+def provider():
+    return os.getenv('PPA_EMAIL_PROVIDER', 'resend').strip().lower()
+
+
 def ready():
-    return bool(os.getenv('RESEND_API_KEY', '').strip() and address(os.getenv('PPA_EMAIL_FROM', '').strip()))
+    if not address(os.getenv('PPA_EMAIL_FROM', '').strip()):
+        return False
+    if provider() == 'gmail':
+        return all(os.getenv(name, '').strip() for name in (
+            'GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET', 'GMAIL_REFRESH_TOKEN'))
+    return provider() == 'resend' and bool(os.getenv('RESEND_API_KEY', '').strip())
+
+
+def google_post(host, path, body, headers):
+    conn = http.client.HTTPSConnection(host, timeout=7)
+    try:
+        conn.request('POST', path, body, headers=headers)
+        response = conn.getresponse()
+        if response.status != 200:
+            # Do not expose Google responses, tokens or mail content.
+            logging.getLogger('uvicorn.error').warning(
+                'PPA Gmail rejected host=%s status=%d', host, response.status)
+            raise RuntimeError('Google request rejected')
+        return json.loads(response.read(65536))
+    finally:
+        conn.close()
+
+
+def gmail_send(sender, recipient, subject, text):
+    # Only a short-lived access token goes to the mail endpoint.
+    data = google_post('oauth2.googleapis.com', '/token', urlencode({
+        'client_id': os.environ['GMAIL_CLIENT_ID'].strip(),
+        'client_secret': os.environ['GMAIL_CLIENT_SECRET'].strip(),
+        'refresh_token': os.environ['GMAIL_REFRESH_TOKEN'].strip(),
+        'grant_type': 'refresh_token',
+    }), {'Content-Type': 'application/x-www-form-urlencoded'})
+    if not data.get('access_token') or data.get('scope', GMAIL_SCOPE) != GMAIL_SCOPE:
+        raise RuntimeError('Unexpected Gmail authorization')
+    msg = EmailMessage(policy=SMTP)
+    msg['From'] = f'PPA CONNECT <{sender}>'
+    msg['To'] = recipient
+    msg['Subject'] = subject
+    msg.set_content(text)
+    raw = base64.urlsafe_b64encode(msg.as_bytes()).decode('ascii')
+    result = google_post('gmail.googleapis.com', '/gmail/v1/users/me/messages/send',
+                         json.dumps({'raw': raw}), {'Content-Type': 'application/json',
+                         'Authorization': 'Bearer '+data['access_token']})
+    if not result.get('id'):
+        raise RuntimeError('Missing Gmail message ID')
 
 
 def deliver(recipient, code):
-    body = json.dumps({
-        'from': os.environ['PPA_EMAIL_FROM'].strip(), 'to': [recipient],
-        'subject': 'Kode masuk PPA CONNECT',
-        'text': f'Kode masuk PPA CONNECT Anda {code}. Berlaku 5 menit untuk satu kali masuk. '
-                'Jangan bagikan kode ini kepada siapa pun. Jika Anda tidak meminta kode, '
-                'segera ubah password melalui situs resmi dan hubungi admin.'
-    })
+    if not ready() or not address(recipient):
+        raise RuntimeError('Email configuration unavailable')
+    sender = os.environ['PPA_EMAIL_FROM'].strip()
+    subject = 'Kode masuk PPA CONNECT'
+    text = (f'Kode masuk PPA CONNECT Anda {code}. Berlaku 5 menit untuk satu kali masuk. '
+            'Jangan bagikan kode ini kepada siapa pun. Jika Anda tidak meminta kode, '
+            'segera ubah password melalui situs resmi dan hubungi admin.')
+    if provider() == 'gmail':
+        return gmail_send(sender, recipient, subject, text)
+    body = json.dumps({'from': sender, 'to': [recipient], 'subject': subject, 'text': text})
     conn = http.client.HTTPSConnection('api.resend.com', timeout=7)
     try:
         conn.request('POST', '/emails', body, headers={
             'Authorization': 'Bearer '+os.environ['RESEND_API_KEY'].strip(),
-            'Content-Type': 'application/json', 'User-Agent': 'PPA-Connect/3.0.9'})
+            'Content-Type': 'application/json', 'User-Agent': 'PPA-Connect/3.0.10'})
         response = conn.getresponse()
         if response.status not in (200, 201, 202):
             raise RuntimeError('Email provider rejected delivery')
@@ -99,3 +157,30 @@ def verify(db, user, nonce, code):
     m.audit(db, user.id, 'email_failed')
     db.commit()
     raise HTTPException(401, 'Kode email salah, sudah dipakai, atau kedaluwarsa.')
+
+
+def self_test():
+    # A new operator-provided run ID permits one test to the sender only.
+    # Never create a usable challenge or a session from this path.
+    log = logging.getLogger('uvicorn.error')
+    run_id = os.getenv('PPA_GMAIL_SELF_TEST', '').strip()
+    if not re.fullmatch(r'[a-zA-Z0-9_-]{8,48}',run_id):
+        return
+    try:
+        if provider() != 'gmail' or not ready():
+            log.warning('PPA Gmail self-test configuration incomplete')
+            return
+        with m.SessionLocal() as db:
+            if db.get_bind().dialect.name == 'postgresql':
+                from sqlalchemy import text
+                db.execute(text('SELECT pg_advisory_xact_lock(774319031)'))
+            if db.query(m.AuditEvent).filter_by(action='gmail_probe',target=run_id).first():
+                return
+            m.audit(db,0,'gmail_probe',run_id)
+            db.commit()
+        sender = os.environ['PPA_EMAIL_FROM'].strip()
+        gmail_send(sender, sender, 'PPA CONNECT | Uji pengiriman OTP',
+                   'Pengiriman uji Gmail API. Pesan ini tidak memuat kode login aktif.')
+        log.info('PPA Gmail self-test accepted by Gmail API')
+    except Exception as exc:
+        log.warning('PPA Gmail self-test failed (%s)', type(exc).__name__)

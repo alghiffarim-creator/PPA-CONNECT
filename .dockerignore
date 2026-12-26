@@ -22,3 +22,8 @@
 
 **/*.dump.gpg
 mobile/
+
+# Google OAuth desktop credentials
+**/client_secret*.json
+**/credentials.json
+**/token.json
