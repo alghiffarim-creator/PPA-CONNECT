@@ -1,5 +1,7 @@
 # Login dengan OTP email
 
+Untuk pengirim Gmail khusus tanpa domain, lihat [panduan Gmail API](GMAIL-OTP.md). Resend tetap menjadi pilihan bawaan bila PPA_EMAIL_PROVIDER belum diatur.
+
 PPA CONNECT 3.0.9 menggunakan API HTTPS Resend. Tidak memerlukan SMTP atau Railway Pro.
 
 1. Minta persetujuan IT untuk pengiriman email transaksi melalui Resend. Periksa alamat di akun karyawan, termasuk akun admin. Gunakan kotak masuk pribadi yang dikelola perusahaan, hindari alamat bersama atau yang dialihkan ke pihak luar.

@@ -39,3 +39,8 @@ company_uploads/
 
 # Encrypted PostgreSQL export
 *.dump.gpg
+
+# Google OAuth desktop credentials
+**/client_secret*.json
+**/credentials.json
+**/token.json
