@@ -33,13 +33,16 @@ jobs:
                   for field in ('archive','history','media','recovery'):
                       if d.get(field) != 'verified':
                           raise ValueError(field+' needs attention')
-                  for field in ('backup_fresh','file_checks'):
+                  for field in ('backup_fresh','file_checks','email_otp'):
                       if d.get(field) is not True:
                           raise ValueError(field+' needs attention')
-                  if d.get('scanner_stale') is True:
+                  if d.get('security_alert') is not False:
+                      raise ValueError('Check OTP delivery and authentication alerts in the admin panel')
+                  if d.get('scanner_stale') is not False:
                       raise ValueError('Scanner definitions overdue')
-                  if check('field/me/radar-access')[0] not in (401,403):
-                      raise ValueError('Check Radar authentication')
+                  for path in ('field/me/radar-access','field/me/radius','admin/field/mess-wara/overview','admin/protection'):
+                      if check(path)[0] not in (401,403):
+                          raise ValueError('Check access control for '+path)
                   break
               except Exception:
                   if attempt == 2:
