@@ -180,7 +180,7 @@ class AccountMFA(Base):
     pending_until = Column(Integer, nullable=False, default=0)
     recovery = Column(Text, nullable=False, default='[]')
     last_step = Column(Integer, nullable=False, default=-1)
-app = FastAPI(title="PPA CONNECT API", version="3.0.8", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
+app = FastAPI(title="PPA CONNECT API", version="3.0.9", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
 
 
 @app.exception_handler(RequestValidationError)
@@ -316,6 +316,12 @@ def account_admin(user=Depends(admin_only), creds=Depends(session_credentials)):
     return user
 
 
+def account_writer(admin=Depends(account_admin), creds=Depends(session_credentials)):
+    if decode_token(creds.credentials).get("sid","").startswith("email-"):
+        raise HTTPException(403, "Masuk dengan Passkey atau Authenticator untuk mengubah akun karyawan.")
+    return admin
+
+
 class TemporaryPassword(Base):
     __tablename__ = "temporary_passwords"
     uid = Column(Integer, ForeignKey("users.id"), primary_key=True)
@@ -327,6 +333,8 @@ def mark_temporary(db, uid):
 
 
 class LoginIn(BaseModel):
+    email_login: bool = False
+    email_challenge: str = ""
     new_password: str = ""
     email: str
     password: str
@@ -424,9 +432,9 @@ def android_radar_download(user: User = Depends(current_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.8","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
+    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.9","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
             "archive":cloud_backup.state,"backup_fresh":cloud_backup.fresh(),
-            "scanner_stale":compact_av.stale(), "file_checks":compact_av.ready() if compact_av.enabled() else None}
+            "email_otp":email_otp.ready(), "scanner_stale":compact_av.stale(), "file_checks":compact_av.ready() if compact_av.enabled() else None}
 
 @app.post("/api/auth/login")
 def login(data: LoginIn, request: Request, response: Response, db: Session = Depends(db_session)):
@@ -459,12 +467,20 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         if data.password == data.new_password:
             raise HTTPException(400, "Pilih password baru yang berbeda.")
     mfa=db.get(AccountMFA,user.id)
-    if mfa and mfa.secret:
+    if data.email_login:
+        if not data.browser or temporary:
+            raise HTTPException(400, 'Gunakan login web dengan password permanen.')
+        if mfa and mfa.secret:
+            raise HTTPException(400, 'Authenticator aktif. Gunakan Masuk biasa atau Passkey.')
+        if not data.email_challenge:
+            return email_otp.send(db, user)
+        email_otp.verify(db, user, data.email_challenge, data.otp.strip())
+    elif mfa and mfa.secret:
         if not data.otp.strip():raise HTTPException(428,'Masukkan kode Authenticator atau recovery code.')
         if not consume_factor(db,mfa,data.otp):
             audit(db,user.id,'mfa_failed',user.id);db.commit()
             raise HTTPException(401,'Kode verifikasi tidak valid atau telah digunakan.')
-    protected = bool(mfa and mfa.secret)
+    protected = data.email_login or bool(mfa and mfa.secret)
     if cloud.CLOUD and not protected:
         if not data.browser:
             if not data.otp:
@@ -474,6 +490,8 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
                 raise HTTPException(401,"Kode Radar salah atau sudah berakhir.")
             protected = True
         elif passkeys.keys(db,user.id):
+            if email_otp.ready():
+                raise HTTPException(403,"Gunakan Passkey atau pilih Kirim OTP ke email.")
             raise HTTPException(403,"Gunakan tombol Passkey untuk masuk. Jika perangkat hilang, hubungi admin.")
     login_accounts.clear(account_key)
     if temporary:
@@ -487,10 +505,10 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         if changed != 1:
             raise HTTPException(409, "Silakan ulangi login.")
         audit(db, user.id, "password_hash_upgrade", user.id)
-    return issue_session(db, user, request, response, data.browser, data.offer_passkey, verified=protected)
+    return issue_session(db, user, request, response, data.browser, data.offer_passkey and not data.email_login, verified=protected, email_login=data.email_login)
 
 
-def issue_session(db, user, request, response, browser, offer_passkey=False, verified=False):
+def issue_session(db, user, request, response, browser, offer_passkey=False, verified=False, email_login=False):
     if browser and request.cookies.get(ent.COOKIE):
         try:
             previous=decode_token(request.cookies[ent.COOKIE]);old=db.get(LoginSession,previous.get('sid'))
@@ -498,7 +516,7 @@ def issue_session(db, user, request, response, browser, offer_passkey=False, ver
         except HTTPException:pass
     setup = cloud.CLOUD and browser and not verified
     scope = 'setup-' if setup else 'field-' if cloud.CLOUD and not browser else ''
-    sid=scope+secrets.token_hex(24); now=int(time.time())
+    sid=('email-' if email_login else scope)+secrets.token_hex(24); now=int(time.time())
     lifetime = 600 if setup else 43200
     db.add(LoginSession(id=sid,user_id=user.id,device=request.headers.get('user-agent','Unknown')[:250],created=now,expires=now+lifetime))
     audit(db,user.id,'enrollment_start' if setup else 'radar_login' if scope else 'login',user.id);db.commit()
@@ -547,7 +565,7 @@ def list_users(db: Session = Depends(db_session), user: User = Depends(current_u
     return [user_dict(u) for u in db.query(User).filter(User.active == True).order_by(User.name).all()]
 
 @app.post("/api/admin/users")
-def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = Depends(account_admin)):
+def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = Depends(account_writer)):
     enforce_limit(actions, (admin.id, "create_user"), 30, 60)
     require_strong_password(data.password)
     if not data.name.strip() or len(data.name)>120 or not data.department.strip() or len(data.department)>100: raise HTTPException(400, "Nama/departemen tidak valid")
@@ -560,7 +578,7 @@ def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = D
     return user_dict(u)
 
 @app.patch("/api/admin/users/{user_id}/deactivate")
-def deactivate_user(user_id: int, db: Session = Depends(db_session), admin: User = Depends(account_admin)):
+def deactivate_user(user_id: int, db: Session = Depends(db_session), admin: User = Depends(account_writer)):
     u = db.get(User, user_id)
     if not u: raise HTTPException(404, "Pengguna tidak ditemukan")
     if u.id == admin.id: raise HTTPException(400, "Admin tidak dapat menonaktifkan akunnya sendiri")
@@ -1257,7 +1275,7 @@ class ResetIn(BaseModel):
 def admin_accounts(db:Session=Depends(db_session),admin:User=Depends(account_admin)):
     return [user_dict(u) for u in db.query(User).order_by(User.name).all()]
 @app.put('/api/admin/accounts/{uid}')
-def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
+def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:User=Depends(account_writer)):
     u=db.get(User,uid)
     if not u:raise HTTPException(404,'Akun tidak ditemukan')
     if not data.name.strip() or len(data.name)>120 or not data.department.strip() or len(data.department)>100 or data.role not in ('admin','staff','department_admin'):raise HTTPException(400,'Data akun tidak valid')
@@ -1275,7 +1293,7 @@ def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:U
         clear_user(uid)
     return user_dict(u)
 @app.post('/api/admin/accounts/{uid}/reset-password')
-def admin_reset(uid:int,data:ResetIn,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
+def admin_reset(uid:int,data:ResetIn,db:Session=Depends(db_session),admin:User=Depends(account_writer)):
     u=db.get(User,uid)
     if not u:raise HTTPException(404,'Akun tidak ditemukan')
     if uid==admin.id:raise HTTPException(400,'Gunakan ubah password untuk akun sendiri')
@@ -1455,7 +1473,7 @@ def push_test(data:PushEndpointIn,creds:HTTPAuthorizationCredentials=Depends(ses
 
 @app.get('/api/security/status')
 def security_status(db:Session=Depends(db_session),user:User=Depends(current_user),creds=Depends(session_credentials)):
-    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.8", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
+    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.9", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
             "login_window_seconds":300, "push_library":push_transport.transport_available(),
             "legacy_password_hash":not user.password_hash.startswith(ARGON_PREFIX)}
 
@@ -1558,7 +1576,7 @@ from . import calls
 from . import productivity
 from . import radar
 from . import radius
-from . import sealed, field_access
+from . import sealed, field_access, email_otp
 from . import passkeys
 from . import session_guard
 

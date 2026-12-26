@@ -90,6 +90,8 @@ def needs_trusted_session(db, user):
 
 
 def check_enrollment(db, user, token):
+    if core.decode_token(token).get("sid","").startswith("email-") and needs_trusted_session(db, user):
+        raise HTTPException(403, "Masuk dengan Passkey untuk mengubah metode verifikasi.")
     if needs_trusted_session(db, user) and not core.decode_token(token).get("verified"):
         raise HTTPException(403, "Masuk kembali dengan passkey yang terdaftar atau password dan 2FA.")
 

@@ -53,7 +53,7 @@ def consume(db,uid,code):
 def protection(user=Depends(m.account_admin),db=Depends(m.db_session)):
     cutoff = int(time.time())-900
     failures = db.query(m.AuditEvent).filter(m.AuditEvent.created>=cutoff,
-        m.AuditEvent.action.in_(['login_failed','passkey_failed','mfa_failed','radar_code_failed'])).count()
+        m.AuditEvent.action.in_(['login_failed','passkey_failed','mfa_failed','email_failed','radar_code_failed'])).count()
     return {'failures':failures,'archive':m.cloud_backup.state,'media':m.cloud_backup.media,
             'recovery':m.cloud_backup.recovery,'scanner':m.ent.scanner_state(),
             'history':m.cloud_backup.history, 'scanner_stale':m.compact_av.stale(), 'last_backup':m.cloud_backup.last_verified}
