@@ -21,6 +21,7 @@ from . import push as push_transport
 from . import enterprise as ent
 from . import cloud, storage, chat_crypto, cloud_backup, compact_av
 from starlette.concurrency import run_in_threadpool
+from .alerts import signals
 from .security import GuardMiddleware, strong_password, login_accounts, login_ips, actions, fingerprint
 import logging
 
@@ -141,10 +142,13 @@ class AuditEvent(Base):
 
 @sql_event.listens_for(AuditEvent, "after_insert")
 def security_log(mapper, connection, record):
+    signals.record(record.action)
     # Separate operational signal. No account names, target, GPS or message data.
     if cloud.CLOUD and record.action in {
         'user_create', 'user_deactivate', 'access_changed', 'password_reset',
-        'session_revoke', 'radar_view', 'mfa_failed', 'radar_code_failed'
+        'session_revoke', 'radar_view', 'mfa_failed', 'radar_code_failed',
+        'mfa_enable', 'mfa_disable', 'passkey_add', 'passkey_remove',
+        'password_change', 'email_delivery_failed', 'reauth_failed'
     }:
         import logging
         logging.getLogger("uvicorn.error").info(
@@ -180,7 +184,7 @@ class AccountMFA(Base):
     pending_until = Column(Integer, nullable=False, default=0)
     recovery = Column(Text, nullable=False, default='[]')
     last_step = Column(Integer, nullable=False, default=-1)
-app = FastAPI(title="PPA CONNECT API", version="3.0.10", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
+app = FastAPI(title="PPA CONNECT API", version="3.0.11", docs_url=None if cloud.CLOUD else "/docs", redoc_url=None if cloud.CLOUD else "/redoc", openapi_url=None if cloud.CLOUD else "/openapi.json")
 
 
 @app.exception_handler(RequestValidationError)
@@ -322,6 +326,16 @@ def account_writer(admin=Depends(account_admin), creds=Depends(session_credentia
     return admin
 
 
+def clear_pending_access(db, uid, keep_sid=None):
+    """Cancel unfinished logins and detach notifications in the revocation transaction."""
+    db.query(email_otp.Challenge).filter_by(uid=uid).delete(synchronize_session=False)
+    db.query(field_access.Pairing).filter_by(uid=uid).delete(synchronize_session=False)
+    devices = db.query(PushDevice).filter_by(user_id=uid)
+    if keep_sid:
+        devices = devices.filter(PushDevice.session_id != keep_sid)
+    devices.delete(synchronize_session=False)
+
+
 class TemporaryPassword(Base):
     __tablename__ = "temporary_passwords"
     uid = Column(Integer, ForeignKey("users.id"), primary_key=True)
@@ -435,8 +449,10 @@ def android_radar_download(user: User = Depends(current_user)):
 
 @app.get("/api/health")
 def health():
-    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.10","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
+    status = signals.status()
+    return {"status":"ok","service":"PPA CONNECT API","version":"3.0.11","recovery":cloud_backup.recovery,"history":cloud_backup.history,"media":cloud_backup.media,
             "archive":cloud_backup.state,"backup_fresh":cloud_backup.fresh(),
+            "security_alert":status["auth_alert"] or status["last_delivery"] is False,
             "email_otp":email_otp.ready(), "scanner_stale":compact_av.stale(), "file_checks":compact_av.ready() if compact_av.enabled() else None}
 
 @app.post("/api/auth/login")
@@ -560,7 +576,7 @@ def change_password(data: PasswordIn, creds: HTTPAuthorizationCredentials = Depe
     if data.current_password == data.new_password:
         raise HTTPException(400, "Password baru harus berbeda.")
     reauthenticate(db,user,data.current_password,data.otp,"password_change")
-    user.password_hash = hash_password(data.new_password); sid=decode_token(creds.credentials).get("sid"); db.query(LoginSession).filter(LoginSession.user_id==user.id,LoginSession.id!=sid).update({"revoked":True}); audit(db,user.id,"password_change",user.id); db.commit()
+    user.password_hash = hash_password(data.new_password); sid=decode_token(creds.credentials).get("sid"); db.query(LoginSession).filter(LoginSession.user_id==user.id,LoginSession.id!=sid).update({"revoked":True}); clear_pending_access(db,user.id,sid); audit(db,user.id,"password_change",user.id); db.commit()
     return {"message":"Password berhasil diubah"}
 
 @app.get("/api/users")
@@ -586,6 +602,7 @@ def deactivate_user(user_id: int, db: Session = Depends(db_session), admin: User
     if not u: raise HTTPException(404, "Pengguna tidak ditemukan")
     if u.id == admin.id: raise HTTPException(400, "Admin tidak dapat menonaktifkan akunnya sendiri")
     passkeys.revoke_all(db, u.id)
+    clear_pending_access(db, u.id)
     u.active = False; db.query(LoginSession).filter_by(user_id=u.id).update({"revoked":True}); audit(db,admin.id,"user_deactivate",u.id); db.commit()
     from .radius import clear_user
     clear_user(u.id)
@@ -1285,7 +1302,9 @@ def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:U
     if uid==admin.id and (not data.active or data.role!='admin'):raise HTTPException(400,'Tidak dapat mencabut akses admin sendiri')
     changed_access = u.role != data.role or u.department != data.department or u.active != data.active
     u.name=data.name.strip();u.department=data.department.strip();u.role=data.role;u.active=data.active
-    if changed_access:passkeys.revoke_all(db, uid)
+    if changed_access:
+        passkeys.revoke_all(db, uid)
+        clear_pending_access(db, uid)
     if changed_access:db.query(LoginSession).filter_by(user_id=uid).update({'revoked':True})
     audit(db,admin.id,'user_update',uid)
     if changed_access:
@@ -1305,6 +1324,7 @@ def admin_reset(uid:int,data:ResetIn,db:Session=Depends(db_session),admin:User=D
     passkeys.revoke_all(db, uid)
     if verify_password(data.password, u.password_hash):
         raise HTTPException(400, "Password sementara harus berbeda.")
+    clear_pending_access(db, uid)
     mark_temporary(db, uid)
     u.password_hash=hash_password(data.password);db.query(LoginSession).filter_by(user_id=uid).update({'revoked':True});audit(db,admin.id,'password_reset',uid);db.commit()
     from .radius import clear_user
@@ -1315,10 +1335,12 @@ def admin_sessions(db:Session=Depends(db_session),admin:User=Depends(account_adm
     rows=db.query(LoginSession).filter(LoginSession.expires>int(time.time()),LoginSession.revoked==False).order_by(LoginSession.created.desc()).limit(200).all()
     return [{'id':r.id,'user_id':r.user_id,'name':(db.get(User,r.user_id).name if db.get(User,r.user_id) else 'Pengguna'),'device':r.device,'created':r.created,'expires':r.expires} for r in rows]
 @app.delete('/api/admin/sessions/{sid}')
-def admin_revoke(sid:str,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
+def admin_revoke(sid:str,db:Session=Depends(db_session),admin:User=Depends(account_writer)):
     row=db.get(LoginSession,sid)
     if not row:raise HTTPException(404,'Sesi tidak ditemukan')
     if row.user_id==admin.id:raise HTTPException(400,'Keluar melalui menu profil untuk sesi sendiri')
+    db.query(PushDevice).filter_by(session_id=sid,user_id=row.user_id).delete()
+    db.query(field_access.Pairing).filter_by(sid=sid,uid=row.user_id).delete()
     row.revoked=True;audit(db,admin.id,'session_revoke',row.user_id);db.commit();return {'ok':True}
 @app.get('/api/admin/audit')
 def admin_audit(db:Session=Depends(db_session),admin:User=Depends(account_admin)):
@@ -1476,7 +1498,7 @@ def push_test(data:PushEndpointIn,creds:HTTPAuthorizationCredentials=Depends(ses
 
 @app.get('/api/security/status')
 def security_status(db:Session=Depends(db_session),user:User=Depends(current_user),creds=Depends(session_credentials)):
-    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.10", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
+    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.11", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
             "login_window_seconds":300, "push_library":push_transport.transport_available(),
             "legacy_password_hash":not user.password_hash.startswith(ARGON_PREFIX)}
 
@@ -1536,6 +1558,7 @@ def mfa_confirm(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_cr
     sid=decode_token(creds.credentials).get('sid');db.query(LoginSession).filter(LoginSession.user_id==user.id,LoginSession.id!=sid).update({'revoked':True})
     if sid.startswith('setup-'):
         db.get(LoginSession,sid).revoked=True
+    clear_pending_access(db,user.id,sid)
     audit(db,user.id,'mfa_enable',user.id);db.commit();return {'enabled':True,'recovery_codes':codes}
 
 @app.post('/api/security/mfa/disable')
@@ -1548,6 +1571,7 @@ def mfa_disable(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_cr
     reauthenticate(db,user,data.password,data.otp,'mfa_disable')
     row=db.get(AccountMFA,user.id);row.secret='';row.pending='';row.pending_until=0;row.last_step=-1;row.recovery='[]'
     sid=decode_token(creds.credentials).get('sid');db.query(LoginSession).filter(LoginSession.user_id==user.id,LoginSession.id!=sid).update({'revoked':True})
+    clear_pending_access(db,user.id,sid)
     audit(db,user.id,'mfa_disable',user.id);db.commit();return {'enabled':False}
 
 @app.get('/api/security/sessions')
