@@ -35,7 +35,7 @@ def drill(root):
         client.put_object.side_effect = lambda **kw: blobs.update({kw['Key']:kw['Body']})
         client.get_object.side_effect = lambda **kw: {'Body':io.BytesIO(blobs[kw['Key']])}
         archive = backup.Archive(client,Fernet(Fernet.generate_key()))
-        photo = pyvips.Image.black(800,600,bands=3).pngsave_buffer()
+        photo = pyvips.Image.black(2400,1800,bands=3).pngsave_buffer()
         files = {'attachments/a.png':photo, 'company/b.txt':b'sample'}
         for key, value in files.items():
             blobs[key] = media_crypto.seal(key,value)
@@ -43,14 +43,26 @@ def drill(root):
         with patch.object(backup,'sources',return_value=list(files)):
             if not archive.snapshot(src,name):
                 raise RuntimeError('Incomplete snapshot')
+        image = archive.manifest(name)['files']['attachments/a.png']
+        if image['original'] or not 0 < len(archive.read(image['webp'])) <= 650_000:
+            raise RuntimeError('Expected compact photo only')
+        if media_crypto.unpack('attachments/a.png',blobs['attachments/a.png'],len(photo)) != photo:
+            raise RuntimeError('Chat original changed')
         out = root/'restored'
         restore_archive.extract(archive,name,out)
+        if not (out/'COMPLETE').is_file():
+            raise RuntimeError('Missing restore marker')
+        for key in files:
+            restored = (out/'media'/key).read_bytes()
+            resealed = media_crypto.seal(key,restored)
+            if media_crypto.unpack(key,resealed,len(restored)) != restored:
+                raise RuntimeError('Unable to reopen restored attachment')
         run('createdb','-h',root,'-U','drill','restored')
         run('pg_restore','-h',root,'-U','drill','-d','restored','--exit-on-error',out/'postgres.dump')
         with engine('restored').connect() as conn:
             if conn.scalar(text('SELECT message FROM drill WHERE id=1')) != 'synthetic':
                 raise RuntimeError('Row missing')
-        if (out/'media/company/b.txt').read_bytes() != b'sample' or not pyvips.Image.new_from_file(str(out/'media/attachments/a.png')).width:
+        if (out/'media/company/b.txt').read_bytes() != b'sample' or pyvips.Image.new_from_file(str(out/'media/attachments/a.png')).width != 1600:
             raise RuntimeError('Invalid media')
         print('PASS: restored row, document and compact photo')
     finally:

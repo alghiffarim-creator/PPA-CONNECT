@@ -83,6 +83,11 @@ export function ProtectionPanel({auth,user}){
   }
   return <section className="enterprise-section">
     {info&&<><h3>Pemantauan keamanan</h3>
+      {info.auth_alert&&<p role="alert">Lonjakan percobaan masuk gagal. Periksa log audit dan sesi aktif.</p>}
+      {(!info.backup_fresh||info.scanner_stale)&&<p role="alert">Periksa usia backup dan pembaruan antivirus.</p>}
+      {(!info.email_ready||info.last_delivery===false)&&<p role="alert">Periksa pengiriman OTP. Gunakan passkey jika email belum diterima.</p>}
+      <p>OTP email terakhir sejak server aktif · {info.last_delivery==null?'Belum ada pengiriman':info.last_delivery?'Diterima layanan email':'Gagal dikirim'}</p>
+      <p>Pengiriman gagal dalam 15 menit · {info.delivery_errors}</p>
       <p>Login gagal dalam 15 menit terakhir · {info.failures}</p>
       <p>Backup terakhir · {info.last_backup?new Date(info.last_backup*1000).toLocaleString('id-ID'):'Menunggu verifikasi'}</p>
       {Object.entries({Database:info.archive,Lampiran:info.media,'Cadangan Railway':info.recovery,Antivirus:info.scanner}).map(([label,value])=>

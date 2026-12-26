@@ -43,6 +43,9 @@ class EmailLogin(unittest.TestCase):
             self.assertEqual(self.post().status_code,429)
             self.assertEqual(self.post(**dict(valid,otp='invalid')).status_code,401)
             self.post(**valid).raise_for_status()
+            self.assertEqual(self.client.delete('/api/admin/sessions/example').status_code,403)
+            info=self.client.get('/api/admin/protection').raise_for_status().json()
+            self.assertTrue(info['last_delivery'])
             self.client.get('/api/field/me/radar-access').raise_for_status()
             self.assertEqual(self.client.post('/api/admin/accounts/99/reset-password',json={'password':'example'}).status_code,403)
             self.assertEqual(self.post(**valid).status_code,401)
@@ -58,6 +61,8 @@ class EmailLogin(unittest.TestCase):
         self.assertEqual(self.post().status_code,503)
         with m.SessionLocal() as db:
             self.assertIsNone(db.get(otp.Challenge,self.uid))
+            self.assertFalse(m.signals.status()['last_delivery'])
+            self.assertTrue(self.client.get('/api/health').json()['security_alert'])
 
     def test_expiry_and_attempt_limit(self):
         valid=self.request()
