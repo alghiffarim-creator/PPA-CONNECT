@@ -328,6 +328,7 @@ def account_writer(admin=Depends(account_admin), creds=Depends(session_credentia
 
 def clear_pending_access(db, uid, keep_sid=None):
     """Cancel unfinished logins and detach notifications in the revocation transaction."""
+    db.query(employee_invites.Invitation).filter_by(issuer=uid).delete(synchronize_session=False)
     db.query(email_otp.Challenge).filter_by(uid=uid).delete(synchronize_session=False)
     db.query(field_access.Pairing).filter_by(uid=uid).delete(synchronize_session=False)
     devices = db.query(PushDevice).filter_by(user_id=uid)
@@ -584,7 +585,7 @@ def list_users(db: Session = Depends(db_session), user: User = Depends(current_u
     return [user_dict(u) for u in db.query(User).filter(User.active == True).order_by(User.name).all()]
 
 @app.post("/api/admin/users")
-def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = Depends(account_writer)):
+def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = Depends(account_writer), request: Request = None):
     enforce_limit(actions, (admin.id, "create_user"), 30, 60)
     require_strong_password(data.password)
     if not data.name.strip() or len(data.name)>120 or not data.department.strip() or len(data.department)>100: raise HTTPException(400, "Nama/departemen tidak valid")
@@ -592,6 +593,8 @@ def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = D
     if not 3 <= len(email) <= 190 or email.count("@") != 1 or any(c.isspace() for c in email) or not all(email.split("@")): raise HTTPException(400, "Email tidak valid")
     if db.query(User).filter(User.email == email).first(): raise HTTPException(409, "Email sudah terdaftar")
     if data.role not in ("staff", "department_admin", "admin"): raise HTTPException(400, "Role tidak valid")
+    if cloud.CLOUD or (request and request.headers.get("x-ppa-invite") == "1"):
+        return employee_invites.invite(db, admin, data, email, request)
     u = User(name=data.name, email=email, password_hash=hash_password(data.password), department=data.department, role=data.role)
     db.add(u); db.flush(); mark_temporary(db, u.id); audit(db,admin.id,"user_create",u.id); db.commit(); db.refresh(u)
     return user_dict(u)
@@ -1606,6 +1609,7 @@ from . import radius
 from . import sealed, field_access, email_otp
 from . import passkeys
 from . import session_guard
+from . import employee_verification, employee_invites
 
 # Same-origin production SPA (no dev server, no source files, API/WS registered first).
 if cloud.CLOUD:
