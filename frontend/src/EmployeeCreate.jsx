@@ -27,7 +27,9 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
     setError('')
     try {
       let result
-      if (step === 'edit') {
+      if (step === 'edit' && form.role === 'staff') {
+        result = await auth(endpoint + '/invite-staff', post(form))
+      } else if (step === 'edit') {
         const {method} = await auth(endpoint + '/verification', post())
         if (method !== 'session') {
           if (!['setup', 'totp', 'passkey'].includes(method)) throw Error('Metode verifikasi tidak tersedia.')
@@ -72,7 +74,7 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
       </div>
       {edit ? <fieldset className="stack" disabled={busy} style={{border:0,padding:0,margin:0,minWidth:0}}>
         {children}
-        <small style={{overflowWrap:'anywhere'}}>Setelah verifikasi admin, OTP aktivasi otomatis dikirim ke {form.email || 'email karyawan'}. Karyawan memasukkan kode sendiri melalui tautan di email.</small>
+        <small style={{overflowWrap:'anywhere'}}>{form.role === 'staff' ? 'Klik Simpan akun untuk langsung mengirim OTP ke ' : 'Setelah verifikasi admin, OTP dikirim ke '}{form.email || 'email karyawan'}. Karyawan memasukkan kode sendiri melalui tautan di email.</small>
       </fieldset> : <>
         <p style={{overflowWrap:'anywhere'}}>Kirim undangan ke <strong>{form.email}</strong> ({form.role})</p>
         {step === 'totp' ? <>

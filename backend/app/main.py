@@ -584,8 +584,7 @@ def change_password(data: PasswordIn, creds: HTTPAuthorizationCredentials = Depe
 def list_users(db: Session = Depends(db_session), user: User = Depends(current_user)):
     return [user_dict(u) for u in db.query(User).filter(User.active == True).order_by(User.name).all()]
 
-@app.post("/api/admin/users")
-def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = Depends(account_writer), request: Request = None):
+def validate_employee(data, db, admin):
     enforce_limit(actions, (admin.id, "create_user"), 30, 60)
     require_strong_password(data.password)
     if not data.name.strip() or len(data.name)>120 or not data.department.strip() or len(data.department)>100: raise HTTPException(400, "Nama/departemen tidak valid")
@@ -593,6 +592,12 @@ def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = D
     if not 3 <= len(email) <= 190 or email.count("@") != 1 or any(c.isspace() for c in email) or not all(email.split("@")): raise HTTPException(400, "Email tidak valid")
     if db.query(User).filter(User.email == email).first(): raise HTTPException(409, "Email sudah terdaftar")
     if data.role not in ("staff", "department_admin", "admin"): raise HTTPException(400, "Role tidak valid")
+    return email
+
+
+@app.post("/api/admin/users")
+def create_user(data: UserIn, db: Session = Depends(db_session), admin: User = Depends(account_writer), request: Request = None):
+    email = validate_employee(data, db, admin)
     if cloud.CLOUD or (request and request.headers.get("x-ppa-invite") == "1"):
         return employee_invites.invite(db, admin, data, email, request)
     u = User(name=data.name, email=email, password_hash=hash_password(data.password), department=data.department, role=data.role)
