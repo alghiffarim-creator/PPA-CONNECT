@@ -5,11 +5,14 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from test_messaging import app
 from app import main as core, employee_invites as inv
+from app.security import WindowLimit
 
 
 class InvitationTests(unittest.TestCase):
     def setUp(self):
         host = "https://testserver"
+        # Keep real limits, but do not consume the shared admin fixture quota in other suites.
+        self.enterContext(patch.object(core, "actions", WindowLimit()))
         self.client = self.enterContext(TestClient(app, base_url=host, headers={
             "Origin": host, "X-PPA-Client": "web", "X-PPA-Invite": "1"}))
         self.enterContext(patch.object(core, "FRONTEND_ORIGIN", host))
