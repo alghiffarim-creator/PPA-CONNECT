@@ -4,7 +4,7 @@ import './protection.css'
 
 const post=body=>({method:'POST',body:JSON.stringify(body)})
 
-export function FirstFactorSetup({data,auth,close}) {
+export function FirstFactorSetup({data,auth,close,employee=false}) {
   const [error,setError]=useState(''), [busy,setBusy]=useState(false)
   const [manual,setManual]=useState(!data.options), [setup,setSetup]=useState(null)
   const [codes,setCodes]=useState([]), [password,setPassword]=useState(''), [otp,setOtp]=useState('')
@@ -30,15 +30,15 @@ export function FirstFactorSetup({data,auth,close}) {
       }
     })
   }
-  return <main className="factor-page"><section className="factor-card">
+  return <main className="factor-page" style={employee ? {height:"auto",maxHeight:"90dvh",maxWidth:"100%",padding:0,borderRadius:20} : undefined}><section className="factor-card">
     <strong>PPA CONNECT</strong>
     {codes.length ? <>
       <h1>Simpan kode pemulihan</h1><p>Simpan di tempat aman. Setiap kode hanya berlaku sekali.</p>
       <pre>{codes.join('\n')}</pre>
       <button className="primary" onClick={()=>close('2FA aktif. Masuk dengan password dan kode Authenticator baru.')}>Sudah disimpan</button>
     </> : <>
-      <h1>Amankan akun kerja</h1>
-      <p>Pilih satu cara verifikasi dalam 10 menit. Akses data kerja terbuka setelah masuk kembali.</p>
+      <h1>{employee?'Siapkan Authenticator admin':'Amankan akun kerja'}</h1>
+      <p>{employee?'Selesaikan dalam 10 menit. Data karyawan tetap di formulir. Aktivasi mengakhiri sesi perangkat lain dan login email berikutnya akan diganti dengan Authenticator.':'Pilih satu cara verifikasi dalam 10 menit. Akses data kerja terbuka setelah masuk kembali.'}</p>
       {data.options&&<>
         <button className="primary" disabled={busy} onClick={()=>register(true)}>Daftar passkey di perangkat ini</button>
         <small>Gunakan wajah, sidik jari atau PIN sesuai dukungan perangkat.</small>
@@ -52,7 +52,7 @@ export function FirstFactorSetup({data,auth,close}) {
           <button className="primary" disabled={busy}>{setup?'Aktifkan 2FA':'Siapkan Authenticator'}</button>
         </form>}
       {error&&<p role="alert">{error}</p>}
-      <button className="secondary" disabled={busy} onClick={()=>close('')}>Kembali ke login</button>
+      <button className="secondary" disabled={busy} onClick={()=>close('')}>{employee?'Kembali ke formulir':'Kembali ke login'}</button>
     </>}
   </section></main>
 }
