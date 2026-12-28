@@ -64,6 +64,17 @@ def dispatch(db, row, site):
     return {"pending": True, "expires_in": 300}
 
 
+@core.app.post("/api/admin/users/invite-staff")
+def invite_staff(data: core.UserIn, request: Request, db=Depends(core.db_session),
+                 admin=Depends(core.account_admin)):
+    # The existing admin session can request a staff invitation only.
+    # No direct account creation, role elevation, or persistent session upgrade.
+    if data.role != "staff":
+        raise HTTPException(403, "Verifikasi admin diperlukan untuk peran ini.")
+    email = core.validate_employee(data, db, admin)
+    return invite(db, admin, data, email, request)
+
+
 def invite(db, admin, data, email, request):
     site = passkeys.origin(request)
     if not email_otp.address(email):
@@ -73,6 +84,8 @@ def invite(db, admin, data, email, request):
     now = int(time.time())
     db.query(Invitation).filter(Invitation.expires <= now).delete(synchronize_session=False)
     row = db.query(Invitation).filter_by(email=email).with_for_update().first()
+    if row and row.role != "staff" and data.role == "staff":
+        raise HTTPException(409, "Undangan untuk peran lain masih aktif.")
     if not row:
         row = Invitation(email=email)
     row.nonce = secrets.token_hex(24)

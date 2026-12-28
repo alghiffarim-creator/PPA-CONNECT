@@ -104,3 +104,29 @@ class InvitationTests(unittest.TestCase):
         self.assertTrue(r.json().get("pending"), r.text)
         self.assertEqual(self.client.post("/api/admin/users/verified", json=data).status_code, 400)
         self.delivery.assert_called_once()
+
+    def test_staff_invitation_from_email_session(self):
+        path = "/api/admin/users/invite-staff"
+        data = dict(self.data, role="staff")
+        for role in ("admin", "department_admin"):
+            self.assertEqual(self.client.post(path, json=dict(data, role=role)).status_code, 403)
+        self.delivery.assert_not_called()
+        r = self.client.post(path, json=data)
+        self.assertTrue(r.json().get("pending"), r.text)
+        self.delivery.assert_called_once()
+        args, kwargs = self.delivery.call_args
+        self.assertEqual(args[0], data["email"])
+        with core.SessionLocal() as db:
+            self.assertIsNone(db.query(core.User).filter_by(email=data["email"]).first())
+        self.assertEqual(self.client.post(path, json=data).status_code, 429)
+        self.assertEqual(self.client.post("/api/admin/users", json=data).status_code, 403)
+        self.client.cookies.clear()
+        self.assertEqual(self.client.post(path, json=data).status_code, 401)
+        proof = dict(invitation=kwargs["invite_url"].split("/")[-1], otp=args[1])
+        self.assertTrue(self.client.post("/api/auth/employee/activate", json=proof).json()["activated"])
+        with core.SessionLocal() as db:
+            employee = db.query(core.User).filter_by(email=data["email"]).one()
+            self.assertEqual(employee.role, "staff")
+            self.session(db, employee, "email-")
+        self.assertEqual(self.client.post(path, json=data).status_code, 403)
+        self.delivery.assert_called_once()
