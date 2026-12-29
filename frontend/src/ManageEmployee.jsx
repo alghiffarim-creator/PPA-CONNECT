@@ -1,3 +1,4 @@
+import {useOtpTimer} from './otpTimer.js'
 import React, {useEffect, useRef, useState} from 'react'
 
 const labels = {
@@ -14,6 +15,7 @@ export function ManageEmployee({account, self, auth, close, saved}) {
   const [form, setForm] = useState(account)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [timer, startTimer] = useOtpTimer('change:' + account.id)
   const staff = account.role === 'staff'
   const confirm = mode === 'revoke' || mode === 'reset' || mode === 'remove' ||
     (mode === 'edit' && (!staff || form.role !== 'staff' || form.active !== account.active))
@@ -31,7 +33,7 @@ export function ManageEmployee({account, self, auth, close, saved}) {
 
   async function submit(event) {
     event.preventDefault()
-    if (busy) return
+    if (busy || (mode === 'email' && timer)) return
     const fields = Object.fromEntries(new FormData(event.currentTarget))
     const base = '/api/admin/accounts/' + account.id
     const [path, method, data, notice] = {
@@ -45,9 +47,11 @@ export function ManageEmployee({account, self, auth, close, saved}) {
     setError('')
     try {
       await auth(path, {method, body:JSON.stringify(data)})
+      if (mode === 'email') startTimer()
       saved(notice)
     } catch (e) {
-      setError(e.message)
+      if (mode === 'email' && e.retryAfter) startTimer(e.retryAfter)
+      else setError(e.message)
       setBusy(false)
     }
   }
@@ -80,7 +84,7 @@ export function ManageEmployee({account, self, auth, close, saved}) {
       {mode === 'remove' && <p>Akun hilang dari daftar dan seluruh akses dicabut. Riwayat chat tetap tersimpan. Jika hanya berganti alamat, pilih Ganti email agar karyawan tetap punya akses ke riwayatnya.</p>}
       {confirm && <label>Password admin<input type="password" required name="admin_password" autoComplete="current-password"/></label>}
       {error && <p role="alert">{error}</p>}
-      <button className="primary" disabled={busy} style={mode==='remove'?{background:'#b42336',color:'white'}:{}}>{busy?'Memproses…':labels[mode][1]}</button>
+      <button className="primary" disabled={busy || (mode === 'email' && !!timer)} style={mode==='remove'?{background:'#b42336',color:'white'}:{}}>{mode === 'email' && timer ? 'Kirim ulang dalam '+timer : busy?'Memproses…':labels[mode][1]}</button>
       {mode==='edit' && !self && <button className="secondary" type="button" disabled={busy} onClick={()=>choose('reset')}>Reset password</button>}
       {mode==='edit' && staff && <button className="secondary" type="button" disabled={busy} onClick={()=>choose('remove')}>Hapus karyawan</button>}
       <button className="secondary" type="button" disabled={busy} onClick={()=>mode==='edit'||mode==='revoke'?close():choose('edit')}>{mode==='edit'||mode==='revoke'?'Batal':'Kembali'}</button>

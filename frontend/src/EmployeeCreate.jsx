@@ -1,3 +1,4 @@
+import {useOtpTimer} from './otpTimer.js'
 import React, {useRef, useState} from 'react'
 
 
@@ -9,6 +10,7 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
   const [step, setStep] = useState('edit')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [timer, startTimer] = useOtpTimer('invite:' + form.email.trim().toLowerCase())
   const pending = useRef(false)
   const code = useRef(null)
 
@@ -21,7 +23,7 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
 
   async function submit(event) {
     event.preventDefault()
-    if (pending.current) return
+    if (pending.current || timer) return
     pending.current = true
     setBusy(true)
     setError('')
@@ -48,8 +50,13 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
         }
         result = await auth(endpoint + '/verified', post({employee: form, ...proof}))
       }
+      if (result.pending) startTimer()
       saved(result)
     } catch (e) {
+      if (e.retryAfter) {
+        startTimer(e.retryAfter)
+        return
+      }
       if (e.status === 409) setStep('edit')
       setError(e.name === 'NotAllowedError' ? 'Verifikasi dibatalkan. Silakan coba lagi.' : e.message)
       code.current?.focus()
@@ -81,7 +88,7 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
         </> : <label>Password akun admin<input ref={code} type="password" required autoComplete="current-password" readOnly={busy}/></label>}
       </>}
       {error && <p role="alert">{error}</p>}
-      <button className="primary" disabled={busy}>{busy ? 'Memproses…' : edit ? tr('Simpan akun','Save account') :
+      <button className="primary" disabled={busy || !!timer}>{timer ? 'Coba lagi dalam '+timer : busy ? 'Memproses…' : edit ? tr('Simpan akun','Save account') :
         'Verifikasi dan kirim OTP'}</button>
       {!edit && <button type="button" className="secondary" disabled={busy} onClick={back}>Kembali ke formulir</button>}
     </form>

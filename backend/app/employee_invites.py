@@ -37,11 +37,11 @@ def digest(row, code):
 
 def dispatch(db, row, site):
     now = int(time.time())
-    if row.issued and now - row.issued < 60:
-        raise HTTPException(429, "Tunggu 60 detik sebelum mengirim ulang.")
+    if row and row.issued:
+        email_otp.check_resend(now, row.issued)
     destination, issuer, nonce = row.email, row.issuer, row.nonce
-    core.enforce_limit(core.actions, ("invite-mail", core.fingerprint(core.SECRET_KEY, destination)), 5, 3600)
-    core.enforce_limit(core.actions, "invite-total", 60, 3600)
+    core.enforce_limit(core.actions, ("invite-mail", core.fingerprint(core.SECRET_KEY, destination)), 5, email_otp.SEND_WINDOW)
+    core.enforce_limit(core.actions, "invite-total", 60, email_otp.SEND_WINDOW)
     code = f"{secrets.randbelow(1000000):06d}"
     row.attempts = 0
     row.issued = now

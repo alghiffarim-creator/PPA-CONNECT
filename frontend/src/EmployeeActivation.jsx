@@ -1,3 +1,4 @@
+import {useOtpTimer, retrySeconds} from './otpTimer.js'
 import React, {useRef, useState} from 'react'
 import './protection.css'
 
@@ -7,6 +8,7 @@ export function EmployeeActivation({invitation, change=false}) {
   const [message, setMessage] = useState('')
   const password = useRef(null)
   const input = useRef(null)
+  const [timer, startTimer] = useOtpTimer('activation')
   const pending = useRef(false)
 
   async function send(action) {
@@ -17,7 +19,7 @@ export function EmployeeActivation({invitation, change=false}) {
     const payload = {invitation}
     if (action === 'activate') payload.otp = input.current.value
     if (change) {payload.password=password.current.value; password.current.value=''}
-    input.current.value = ''
+    if (action === 'activate') input.current.value = ''
     try {
       const response = await fetch('/api/auth/employee/' + (change ? 'change-email' : action), {
         method:'POST', credentials:'omit', cache:'no-store',
@@ -25,11 +27,17 @@ export function EmployeeActivation({invitation, change=false}) {
         body:JSON.stringify(payload)
       })
       const result = await response.json().catch(() => ({}))
+      if (action === 'resend' && retrySeconds(response)) {
+        startTimer(retrySeconds(response))
+        return
+      }
       if (!response.ok) throw Error(typeof result.detail === 'string' ? result.detail : 'Permintaan gagal. Silakan coba lagi.')
       if (action === 'activate' && result.activated) {
         history.replaceState(null, '', '/')
         setDone(result.active === false ? 'inactive' : true)
       } else if (action === 'resend' && result.pending) {
+        input.current.value = ''
+        startTimer()
         setMessage('Kode baru dikirim. Masukkan kode dari email terbaru.')
       } else throw Error('Status belum diketahui. Coba lagi.')
     } catch (err) {
@@ -61,7 +69,7 @@ export function EmployeeActivation({invitation, change=false}) {
         </label>}
         {message && <p role="status">{message}</p>}
         <button className="primary" disabled={busy}>{busy ? 'Memproses…' : change ? 'Ganti email' : 'Aktifkan akun'}</button>
-        {change ? <small>Setelah email berubah, semua sesi lama berakhir. Minta admin mengirim ulang jika kode kedaluwarsa.</small> : <><button type="button" className="secondary" disabled={busy} onClick={() => send('resend')}>Kirim ulang kode</button>
+        {change ? <small>Setelah email berubah, semua sesi lama berakhir. Minta admin mengirim ulang jika kode kedaluwarsa.</small> : <><button type="button" className="secondary" disabled={busy || !!timer} onClick={() => send('resend')}>{timer ? 'Kirim ulang dalam '+timer : 'Kirim ulang kode'}</button>
         <small>Periksa folder spam. Kode baru bisa diminta setiap 60 detik. Jika tautan kedaluwarsa, hubungi admin.</small></>}
       </form>
     </>}

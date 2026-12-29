@@ -18,6 +18,17 @@ from sqlalchemy import Column, Integer, String
 from . import main as m
 
 
+SEND_WINDOW = 300
+RESEND_DELAY = 60
+
+
+def check_resend(now, issued):
+    remaining = min(RESEND_DELAY, RESEND_DELAY - (now - issued))
+    if remaining > 0:
+        raise HTTPException(429, "Tunggu sebelum meminta kode baru.",
+                            headers={"Retry-After": str(remaining)})
+
+
 class Challenge(m.Base):
     __tablename__ = 'email_login_challenges'
     uid = Column(Integer, primary_key=True)
@@ -135,12 +146,12 @@ def digest(user, nonce, code):
 def send(db, user):
     now = int(time.time())
     row = db.get(Challenge, user.id)
-    if row and now-row.issued < 60:
-        raise HTTPException(429, 'Tunggu satu menit sebelum meminta kode baru.')
+    if row and row.issued:
+        check_resend(now, row.issued)
     if not ready() or not address(user.email):
         raise HTTPException(503, 'Pengiriman OTP email belum tersedia. Gunakan Passkey atau hubungi admin.')
-    m.enforce_limit(m.actions, ('email-send',user.id), 5, 3600)
-    m.enforce_limit(m.actions, 'email-total', 60, 3600)
+    m.enforce_limit(m.actions, ('email-send',user.id), 5, SEND_WINDOW)
+    m.enforce_limit(m.actions, 'email-total', 60, SEND_WINDOW)
     code = f'{secrets.randbelow(1000000):06d}'
     nonce = secrets.token_hex(24)
     destination = user.email
