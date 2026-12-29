@@ -1,0 +1,37 @@
+name: Verify Radar Android release
+on:
+  pull_request:
+    paths:
+      - 'backend/app/downloads/*.apk'
+      - 'ops/check-android-release.sh'
+      - '.github/workflows/radar-release-audit.yml'
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check release integrity and Android signature
+        run: |
+          set -euo pipefail
+          sdk=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '35.*' | sort -V | tail -1)
+          test -x "$sdk/apksigner"
+          echo "$sdk" >> "$GITHUB_PATH"
+          apk=backend/app/downloads/PPA-Radar-V10.6-Android.apk
+          sha256sum "$apk"
+          "$sdk/apksigner" verify --verbose --print-certs "$apk"
+      - name: Verify using the repository release checks and ClamAV
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y clamav
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam --stdout || true
+          clamscan --version
+          bash ops/check-android-release.sh
+          unzip -q backend/app/downloads/PPA-Radar-V10.6-Android.apk -d "$RUNNER_TEMP/radar"
+          clamscan --recursive --infected --fail-if-cvd-older-than=7 --alert-exceeds-max=yes "$RUNNER_TEMP/radar"
