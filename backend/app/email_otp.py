@@ -85,7 +85,7 @@ def gmail_send(sender, recipient, subject, text):
         raise RuntimeError('Missing Gmail message ID')
 
 
-def deliver(recipient, code, *, invite_url=None):
+def deliver(recipient, code, *, invite_url=None, screen_unlock=False):
     if not ready() or not address(recipient):
         raise RuntimeError('Email configuration unavailable')
     sender = os.environ['PPA_EMAIL_FROM'].strip()
@@ -93,7 +93,13 @@ def deliver(recipient, code, *, invite_url=None):
     text = (f'Kode masuk PPA CONNECT Anda {code}. Berlaku 5 menit untuk satu kali masuk. '
             'Jangan bagikan kode ini kepada siapa pun. Jika Anda tidak meminta kode, '
             'segera ubah password melalui situs resmi dan hubungi admin.')
-    if invite_url:
+    if screen_unlock:
+        subject = 'Kode buka layar PPA CONNECT'
+        text = (f'Kode untuk membuka layar PPA CONNECT Anda adalah {code}. '
+                'Gunakan di browser yang meminta kode dalam 5 menit. '
+                'Jangan bagikan kode ini kepada siapa pun. Jika bukan Anda yang meminta, '
+                'abaikan kode ini dan periksa sesi perangkat Anda.')
+    elif invite_url:
         subject = 'Aktivasi akun karyawan PPA CONNECT'
         text = (f'Admin mengundang Anda untuk mengaktifkan akun PPA CONNECT.\n\n'
                 f'Buka tautan berikut di browser Anda (berlaku 24 jam)\n{invite_url}\n\n'
