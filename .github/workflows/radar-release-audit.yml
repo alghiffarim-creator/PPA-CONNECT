@@ -1,7 +1,10 @@
 name: Verify Radar Android release
 on:
-  push:
-    branches: [audit/radar-v106-release-check]
+  pull_request:
+    paths:
+      - 'backend/app/downloads/*.apk'
+      - 'ops/check-android-release.sh'
+      - '.github/workflows/radar-release-audit.yml'
 permissions:
   contents: read
 jobs:
