@@ -1,5 +1,4 @@
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react'
-import {LockKeyhole} from 'lucide-react'
 import {startAuthentication} from '@simplewebauthn/browser'
 import './screen-lock.css'
 
@@ -44,61 +43,97 @@ export function useBackgroundLock(token, auth) {
 }
 
 export function ScreenLock({auth, unlock, logout, sharing}) {
-  const node=useRef(null)
-  const [busy,setBusy]=useState(false)
-  const [error,setError]=useState('')
-  const attempted=useRef(false)
-  useLayoutEffect(()=>{
-    const el=node.current
+  const node = useRef(null)
+  const field = useRef(null)
+  const pending = useRef(false)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [email, setEmail] = useState(false)
+  const [sent, setSent] = useState(false)
+  const [remaining, setRemaining] = useState(0)
+  const retryAt = useRef(0)
+
+  useLayoutEffect(() => {
+    const el = node.current
     el.showModal()
     document.body.classList.add('ppa-locked')
-    return ()=>{el.close();document.body.classList.remove('ppa-locked')}
-  },[])
-  async function verify(proof) {
-    if (busy) return
-    setBusy(true)
+    return () => {el.close(); document.body.classList.remove('ppa-locked')}
+  }, [])
+  useEffect(() => {
+    if (!remaining) return
+    const id = setTimeout(() => setRemaining(Math.max(0, Math.ceil((retryAt.current - Date.now()) / 1000))), 1000)
+    return () => clearTimeout(id)
+  }, [remaining])
+  function choose(useEmail) {
+    if (pending.current) return
+    setEmail(useEmail)
     setError('')
-    try {
-      if (proof) await auth('/api/security/unlock/password',post(proof))
-      else {
-        const optionsJSON=await auth('/api/security/unlock/options',post({}))
-        const credential=await startAuthentication({optionsJSON:{...optionsJSON,hints:['client-device']}})
-        await auth('/api/security/unlock/passkey',post(credential))
-      }
-      if (!document.hidden) unlock()
-    } catch(e) {
-      setError(e.status?e.message:'Verifikasi belum berhasil. Coba lagi atau gunakan password.')
-    } finally {setBusy(false)}
   }
-  useEffect(()=>{
-    function resume(){
-      if (document.hidden || attempted.current || !window.PublicKeyCredential) return
-      attempted.current=true
-      verify()
+  async function verify(method) {
+    if (pending.current) return
+    pending.current = true
+    setBusy(method)
+    setError('')
+    const value = field.current?.value
+    if (field.current) field.current.value = ''
+    const send = (action, body = {}) => auth('/api/security/unlock/' + action, post(body))
+    try {
+      if (method === 'send') {
+        const result = await send('email/send')
+        retryAt.current = Date.now() + result.retry_after * 1000
+        setRemaining(result.retry_after)
+        setSent(true)
+        return
+      }
+      if (method === 'password') await send('password', {password: value})
+      else if (method === 'otp') await send('email/verify', {otp: value})
+      else {
+        const optionsJSON = await send('options')
+        const credential = await startAuthentication({optionsJSON})
+        await send('passkey', credential)
+      }
+      unlock()
+    } catch (e) {
+      setError(e.status ? e.message : method === 'passkey' ?
+        'Passkey tidak tersedia atau dibatalkan. Pilih password atau OTP email.' :
+        'Tidak dapat terhubung. Periksa jaringan dan coba lagi.')
+    } finally {
+      pending.current = false
+      setBusy('')
     }
-    resume()
-    document.addEventListener('visibilitychange',resume)
-    return ()=>document.removeEventListener('visibilitychange',resume)
-  },[])
+  }
+  const method = !email ? 'password' : sent ? 'otp' : 'send'
   return <dialog className="screen-lock" ref={node} onCancel={e=>e.preventDefault()} aria-labelledby="lock-title">
     <section>
-      <LockKeyhole size={32}/>
-      <h2 id="lock-title">PPA CONNECT terkunci</h2>
-      <p>Verifikasi akun untuk kembali ke aplikasi.</p>
-      {window.PublicKeyCredential&&<button className="primary" disabled={busy} onClick={()=>verify()}>Buka dengan passkey</button>}
-      <form className="stack" onSubmit={e=>{
-        e.preventDefault()
-        const proof=Object.fromEntries(new FormData(e.currentTarget))
-        e.currentTarget.reset()
-        verify(proof)
-      }}>
-        <label>Password akun<input type="password" name="password" required autoComplete="current-password"/></label>
-        <label>Kode 2FA jika aktif<input name="otp" autoComplete="one-time-code" maxLength={24}/></label>
-        <button disabled={busy} className="secondary">Buka dengan password</button>
+      <div className="unlock-brand">PPA CONNECT</div>
+      <h2 id="lock-title">Layar terkunci</h2>
+      <p>Verifikasi akun untuk melanjutkan sesi ini.</p>
+      <div className="unlock-switch" role="group" aria-label="Metode verifikasi">
+        <button type="button" disabled={!!busy} aria-pressed={!email} onClick={()=>choose(false)}>Password akun</button>
+        <button type="button" disabled={!!busy} aria-pressed={email} onClick={()=>choose(true)}>OTP email</button>
+      </div>
+      <form className="stack" onSubmit={e=>{e.preventDefault(); verify(method)}}>
+        {!email ? <label>Password akun
+          <input key="password" ref={field} readOnly={!!busy} type="password" autoComplete="current-password"
+            maxLength={256} required placeholder="Masukkan password"/>
+        </label> : sent ? <>
+          <p role="status">Kode dikirim ke email akun Anda. Gunakan dalam 5 menit di browser ini.</p>
+          <label>Kode OTP
+            <input key="code" ref={field} readOnly={!!busy} inputMode="numeric" autoComplete="one-time-code"
+              placeholder="6 digit" pattern="[0-9]{6}" maxLength={6} required autoFocus/>
+          </label>
+        </> : <p>Kami akan mengirim kode 6 digit ke alamat email yang terdaftar di akun Anda.</p>}
+        {error && <p role="alert">{error}</p>}
+        <button type="submit" className="primary" disabled={!!busy}>
+          {busy === 'send' ? 'Mengirim…' : busy ? 'Memverifikasi…' : method === 'send' ? 'Kirim OTP ke email' : 'Buka layar'}
+        </button>
+        {email && sent && <button type="button" disabled={!!busy || remaining>0} onClick={()=>verify('send')}>
+          {remaining ? 'Kirim ulang dalam '+remaining+' detik' : 'Kirim ulang kode'}
+        </button>}
       </form>
-      {error&&<p role="alert">{error}</p>}
-      {sharing&&<button className="secondary" onClick={()=>window.dispatchEvent(new Event('ppa-stop-sharing'))}>Hentikan berbagi lokasi</button>}
-      <button className="secondary" onClick={logout}>Keluar</button>
+      {window.PublicKeyCredential && <button className="secondary" disabled={!!busy} onClick={()=>verify('passkey')}>Buka dengan Passkey</button>}
+      {sharing && <button className="secondary" onClick={()=>window.dispatchEvent(new Event('ppa-stop-sharing'))}>Hentikan berbagi lokasi</button>}
+      <button className="unlock-out" disabled={!!busy} onClick={logout}>Keluar dari akun</button>
     </section>
   </dialog>
 }

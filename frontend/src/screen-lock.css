@@ -6,3 +6,17 @@ dialog.screen-lock[open]{visibility:visible;inset:0;margin:0;padding:20px;border
 .screen-lock button{width:100%;margin:5px 0;min-height:44px}
 .screen-lock input{width:100%}
 .session-alert{position:fixed;inset:auto 12px max(16px,env(safe-area-inset-bottom)) auto;max-width:min(360px,calc(100vw - 24px));background:var(--panel);color:var(--fg);border:2px solid #c48a12;border-radius:14px;padding:16px;box-shadow:0 8px 32px #0003;z-index:9999}.session-alert button{padding:10px;margin:8px 8px 0 0;border-radius:8px;color:inherit;background:var(--soft);border:1px solid var(--line)}
+.screen-lock section{width:min(100%,400px);box-shadow:var(--shadow);padding:clamp(18px,5vw,30px)}
+.screen-lock .unlock-brand{font-size:12px;letter-spacing:.16em;font-weight:800;color:var(--accent);margin-bottom:12px}
+.screen-lock h2{font-size:24px;letter-spacing:-.03em;margin-bottom:8px}
+.screen-lock p{color:var(--muted);line-height:1.5;font-size:14px}
+.screen-lock .unlock-switch{display:flex;padding:4px;background:var(--soft);border-radius:13px;margin-top:22px}
+.screen-lock .unlock-switch button{margin:0;padding:5px;border-radius:10px;font-size:14px;font-weight:600;color:var(--muted)}
+.screen-lock .unlock-switch button[aria-pressed=true]{background:var(--panel);color:var(--fg);box-shadow:0 1px 4px #0002}
+.screen-lock form.stack{display:grid;gap:12px;margin:18px 0 8px}
+.screen-lock form label{display:grid;gap:7px;font-size:14px;font-weight:600}
+.screen-lock form input{font-size:16px;min-height:46px;padding:12px;background:var(--soft);border-radius:10px;border:1px solid var(--line)}
+.screen-lock form button,.screen-lock .secondary{margin:0;border-radius:10px;font-size:15px;font-weight:600}
+.screen-lock .secondary{margin-top:4px}
+.screen-lock .unlock-out{font-size:14px;color:var(--muted);margin-bottom:0}
+.screen-lock p[role=alert]{color:#bf243a;background:#fff0f2;padding:10px 12px;border-radius:8px}
