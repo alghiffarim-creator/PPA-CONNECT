@@ -70,16 +70,16 @@ export function ManageEmployee({account, self, auth, close, saved}) {
         </select></label>
         <label><input type="checkbox" disabled={self} checked={form.active} onChange={e=>setForm({...form,active:e.target.checked})}/> Aktif</label>
         {account.department !== form.department || account.role !== form.role || account.active !== form.active ?
-          <small>Perubahan ini mengakhiri sesi karyawan dan mencabut Passkey lama.</small> : null}
+          <small>Perubahan ini mengakhiri sesi karyawan.</small> : null}
       </>}
       {mode === 'email' && <>
         <label>Email baru<input type="email" name="email" required maxLength={190} defaultValue={account.pending_email || ''}/></label>
         <p>Karyawan membuka tautan di email baru dan memasukkan OTP serta password akunnya dalam 5 menit. Email lama tetap berlaku sampai konfirmasi.</p>
-        <small>Riwayat chat tetap tersimpan. Semua sesi dan Passkey lama dicabut setelah konfirmasi. Perubahan lain di formulir edit tidak ikut disimpan.</small>
+        <small>Riwayat chat tetap tersimpan. Semua sesi lama dicabut setelah konfirmasi. Perubahan lain di formulir edit tidak ikut disimpan.</small>
       </>}
       {mode === 'reset' && <>
         <label>Password sementara<input name="password" type="password" required minLength={14} maxLength={256} autoComplete="new-password"/></label>
-        <small>Berlaku 24 jam dan wajib diganti saat masuk. Sesi dan Passkey lama dicabut.</small>
+        <small>Berlaku 24 jam dan wajib diganti saat masuk. Sesi lama dicabut.</small>
       </>}
       {mode === 'remove' && <p>Akun hilang dari daftar dan seluruh akses dicabut. Riwayat chat tetap tersimpan. Jika hanya berganti alamat, pilih Ganti email agar karyawan tetap punya akses ke riwayatnya.</p>}
       {confirm && <label>Password admin<input type="password" required name="admin_password" autoComplete="current-password"/></label>}

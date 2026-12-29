@@ -115,7 +115,7 @@ def signature(obj, name, did):
 
 
 @m.app.post("/api/sealed/device")
-def publish(data: Publish, db=Depends(m.db_session), user=Depends(actor)):
+def publish(data: Publish, db=Depends(m.db_session), user=Depends(actor), creds=Depends(m.session_credentials)):
     m.enforce_limit(m.actions, (user.id, "sealed_publish"), 30, 60)
     did, name = data.did, mx(user.id)
     if data.identity:
@@ -132,7 +132,7 @@ def publish(data: Publish, db=Depends(m.db_session), user=Depends(actor)):
               and set(value) == {"key","signatures"} and matches(value["key"],r"[a-zA-Z0-9+/]{43}"))
         signature(value, name, did)
     if data.identity:
-        m.reauthenticate(db, user, data.password, data.otp, "device")
+        m.reauthenticate(db, user, data.password, data.otp, "device", creds)
     row = db.query(Device).filter_by(uid=user.id).with_for_update().first()
     if not row or row.did != did:
         if not data.identity or (row and not data.replace):

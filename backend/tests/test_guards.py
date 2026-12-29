@@ -81,8 +81,15 @@ class GuardTests(unittest.TestCase):
                 data=dict(email='admin@ppa.local',password=self.password,browser=True)
                 self.assertEqual(self.c.post('/api/auth/login',json=data).status_code,428)
                 data['otp']=m.ent.totp(secret,int(time.time())//30)
-                self.c.post('/api/auth/login',json=data).raise_for_status()
-                self.assertEqual(self.c.get('/api/admin/accounts').status_code,200)
+                self.assertEqual(self.c.post('/api/auth/login',json=data).status_code,428)
+                self.c.cookies.clear()
+                data.update(email_login=True, otp='')
+                with patch.object(m.email_otp,'ready',return_value=True), patch.object(m.email_otp,'deliver') as mail:
+                    challenge=self.c.post('/api/auth/login',json=data).raise_for_status().json()
+                    self.assertEqual(self.c.get('/api/admin/accounts').status_code,401)
+                    data.update(challenge, otp=mail.call_args.args[1])
+                    self.c.post('/api/auth/login',json=data).raise_for_status()
+                    self.assertEqual(self.c.get('/api/admin/accounts').status_code,200)
         finally:
             with m.SessionLocal() as db:
                 db.query(m.AccountMFA).filter_by(user_id=uid).delete()
