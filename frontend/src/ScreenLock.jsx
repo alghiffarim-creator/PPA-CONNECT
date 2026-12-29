@@ -1,3 +1,4 @@
+import {useOtpTimer} from './otpTimer.js'
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {startAuthentication} from '@simplewebauthn/browser'
 import './screen-lock.css'
@@ -42,7 +43,7 @@ export function useBackgroundLock(token, auth) {
   return [locked,setLocked]
 }
 
-export function ScreenLock({auth, unlock, logout, sharing}) {
+export function ScreenLock({accountId, auth, unlock, logout, sharing}) {
   const node = useRef(null)
   const field = useRef(null)
   const pending = useRef(false)
@@ -50,38 +51,31 @@ export function ScreenLock({auth, unlock, logout, sharing}) {
   const [error, setError] = useState('')
   const [email, setEmail] = useState(false)
   const [sent, setSent] = useState(false)
-  const [remaining, setRemaining] = useState(0)
-  const retryAt = useRef(0)
-
+  const [remaining, startTimer] = useOtpTimer('unlock:' + accountId)
   useLayoutEffect(() => {
     const el = node.current
     el.showModal()
     document.body.classList.add('ppa-locked')
     return () => {el.close(); document.body.classList.remove('ppa-locked')}
   }, [])
-  useEffect(() => {
-    if (!remaining) return
-    const id = setTimeout(() => setRemaining(Math.max(0, Math.ceil((retryAt.current - Date.now()) / 1000))), 1000)
-    return () => clearTimeout(id)
-  }, [remaining])
   function choose(useEmail) {
     if (pending.current) return
     setEmail(useEmail)
     setError('')
   }
   async function verify(method) {
-    if (pending.current) return
+    if (pending.current || (method === 'send' && remaining)) return
     pending.current = true
     setBusy(method)
     setError('')
     const value = field.current?.value
-    if (field.current) field.current.value = ''
+    if (method !== 'send' && field.current) field.current.value = ''
     const send = (action, body = {}) => auth('/api/security/unlock/' + action, post(body))
     try {
       if (method === 'send') {
         const result = await send('email/send')
-        retryAt.current = Date.now() + result.retry_after * 1000
-        setRemaining(result.retry_after)
+        if (field.current) field.current.value = ''
+        startTimer(result.retry_after)
         setSent(true)
         return
       }
@@ -94,6 +88,10 @@ export function ScreenLock({auth, unlock, logout, sharing}) {
       }
       unlock()
     } catch (e) {
+      if (method === 'send' && e.retryAfter) {
+        startTimer(e.retryAfter)
+        return
+      }
       setError(e.status ? e.message : method === 'passkey' ?
         'Passkey tidak tersedia atau dibatalkan. Pilih password atau OTP email.' :
         'Tidak dapat terhubung. Periksa jaringan dan coba lagi.')
@@ -124,11 +122,11 @@ export function ScreenLock({auth, unlock, logout, sharing}) {
           </label>
         </> : <p>Kami akan mengirim kode 6 digit ke alamat email yang terdaftar di akun Anda.</p>}
         {error && <p role="alert">{error}</p>}
-        <button type="submit" className="primary" disabled={!!busy}>
-          {busy === 'send' ? 'Mengirim…' : busy ? 'Memverifikasi…' : method === 'send' ? 'Kirim OTP ke email' : 'Buka layar'}
+        <button type="submit" className="primary" disabled={!!busy || (method === 'send' && !!remaining)}>
+          {method === 'send' && remaining ? 'Kirim ulang dalam '+remaining : busy === 'send' ? 'Mengirim…' : busy ? 'Memverifikasi…' : method === 'send' ? 'Kirim OTP ke email' : 'Buka layar'}
         </button>
-        {email && sent && <button type="button" disabled={!!busy || remaining>0} onClick={()=>verify('send')}>
-          {remaining ? 'Kirim ulang dalam '+remaining+' detik' : 'Kirim ulang kode'}
+        {email && sent && <button type="button" disabled={!!busy || !!remaining} onClick={()=>verify('send')}>
+          {remaining ? 'Kirim ulang dalam '+remaining : 'Kirim ulang kode'}
         </button>}
       </form>
       {window.PublicKeyCredential && <button className="secondary" disabled={!!busy} onClick={()=>verify('passkey')}>Buka dengan Passkey</button>}

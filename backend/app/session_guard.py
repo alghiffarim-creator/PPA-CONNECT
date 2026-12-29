@@ -114,14 +114,13 @@ def send_code(request: Request, db: Session = Depends(m.db_session),
     elif lock.due > now:
         lock.due = now
     previous = db.get(ScreenCode, sid)
-    if previous and now - previous.issued < 60:
-        wait = 60 - (now - previous.issued)
-        raise HTTPException(429, f"Tunggu {wait} detik sebelum mengirim ulang.")
+    if previous and previous.issued:
+        email_otp.check_resend(now, previous.issued)
     destination, uid = user.email, user.id
     if not email_otp.ready() or not email_otp.address(destination):
         raise HTTPException(503, "OTP email belum tersedia. Gunakan password akun.")
-    m.enforce_limit(m.actions, ("screen_send", uid), 5, 3600)
-    m.enforce_limit(m.actions, "screen_mail_total", 60, 3600)
+    m.enforce_limit(m.actions, ("screen_send", uid), 5, email_otp.SEND_WINDOW)
+    m.enforce_limit(m.actions, "screen_mail_total", 60, email_otp.SEND_WINDOW)
     db.query(ScreenCode).filter(ScreenCode.issued <= now - 300, ScreenCode.sid != sid).delete(synchronize_session=False)
     code = f"{secrets.randbelow(1000000):06d}"
     nonce = secrets.token_hex(24)

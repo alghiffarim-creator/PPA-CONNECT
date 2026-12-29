@@ -121,11 +121,11 @@ def request_change(uid: int, data: Address, request: Request, db=Depends(m.db_se
     now = int(time.time())
     db.query(Change).filter(Change.issued <= now - 300).delete(synchronize_session=False)
     row = db.get(Change, uid)
-    if row and now - row.issued < 60:
-        raise HTTPException(429, "Tunggu 60 detik untuk meminta kode baru.")
-    m.enforce_limit(m.actions, ("change_staff", uid), 5, 3600)
-    m.enforce_limit(m.actions, ("change_mail", m.fingerprint(m.SECRET_KEY, email)), 5, 3600)
-    m.enforce_limit(m.actions, "change_total", 60, 3600)
+    if row and row.issued:
+        email_otp.check_resend(now, row.issued)
+    m.enforce_limit(m.actions, ("change_staff", uid), 5, email_otp.SEND_WINDOW)
+    m.enforce_limit(m.actions, ("change_mail", m.fingerprint(m.SECRET_KEY, email)), 5, email_otp.SEND_WINDOW)
+    m.enforce_limit(m.actions, "change_total", 60, email_otp.SEND_WINDOW)
     nonce, code = secrets.token_hex(24), f"{secrets.randbelow(1000000):06d}"
     row = row or Change(uid=uid)
     issuer = admin.id
