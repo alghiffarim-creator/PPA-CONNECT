@@ -1,5 +1,6 @@
 """Wara compound pilot. Local metres only, no trails or raw device GPS."""
 import hashlib
+import logging
 import json
 import math
 import os
@@ -183,3 +184,35 @@ def approved_point(east, north, accuracy):
     return dict(x=round(x,2), y=round(y,2), accuracy=math.ceil(accuracy),
                 margin=round(margin,1), radius=round(r,2), radiusPt=radius_pt,
                 axes=axes, model=model, zone=f"Mess Wara · Perkiraan {label}")
+
+
+def building_centers():
+    """Optional plan metadata only. Never use a building as a device fix."""
+    value = os.getenv("PPA_WARA_F_CENTER")
+    if not PLAN or not value:
+        return {}
+    try:
+        lat, lon = map(float, value.split(","))
+    except ValueError:
+        return {}
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return {}
+    projection = PLAN["projection"]
+    lat0, lon0 = projection["referenceLatLon"]
+    sy, sx = projection["metresPerDegreeLatLon"]
+    north, east = (lat - lat0) * sy, (lon - lon0) * sx
+    x, y, model = project_fix(north, east)
+    # Check the F footprint on the existing schematic. Never shift the origin.
+    if model != "local" or not (536 <= x <= 574 and 159 <= y <= 284):
+        return {}
+    return {"F": {"north": north, "east": east, "x": round(x, 2), "y": round(y, 2)}}
+
+
+# This additive field does not change the fence version accepted by existing phones.
+if PLAN and os.getenv("PPA_WARA_F_CENTER"):
+    centers = building_centers()
+    if centers:
+        PLAN["buildingCenters"] = centers
+        logging.getLogger("uvicorn.error").info("Wara F reference loaded")
+    else:
+        logging.getLogger("uvicorn.error").warning("Wara F reference rejected")
