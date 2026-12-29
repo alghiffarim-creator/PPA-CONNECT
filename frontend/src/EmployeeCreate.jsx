@@ -1,6 +1,6 @@
 import React, {useRef, useState} from 'react'
-import {startAuthentication} from '@simplewebauthn/browser'
-import {FirstFactorSetup} from './ProtectionPanel.jsx'
+
+
 
 const post = (body = {}) => ({method: 'POST', headers: {'X-PPA-Invite':'1'}, body: JSON.stringify(body)})
 const endpoint = '/api/admin/users'
@@ -33,7 +33,7 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
         const {method} = await auth(endpoint + '/verification', post())
         if (method !== 'session') {
           if (!['setup', 'totp', 'passkey'].includes(method)) throw Error('Metode verifikasi tidak tersedia.')
-          setStep(method)
+          setStep(method === 'totp' ? 'totp' : 'password')
           return
         }
         result = await auth(endpoint, post(form))
@@ -43,8 +43,8 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
           proof = {otp: code.current.value}
           code.current.value = ''
         } else {
-          const optionsJSON = await auth(endpoint + '/verification/passkey', post())
-          proof = {assertion: await startAuthentication({optionsJSON})}
+          proof = {admin_password: code.current.value}
+          code.current.value = ''
         }
         result = await auth(endpoint + '/verified', post({employee: form, ...proof}))
       }
@@ -58,11 +58,6 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
       setBusy(false)
     }
   }
-
-  if (step === 'setup') return <div className="modal-back" role="dialog" aria-modal="true" aria-label="Siapkan Authenticator">
-    <FirstFactorSetup data={{uid: user.id}} auth={auth} employee
-      close={success => setStep(success ? 'totp' : 'edit')}/>
-  </div>
 
   const edit = step === 'edit'
   return <div className="modal-back" onClick={back}>
@@ -83,11 +78,11 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
               pattern="[0-9]{6}" maxLength={6} placeholder="6 digit" readOnly={busy}/>
           </label>
           <small>Gunakan kode terbaru untuk akun admin. Jika baru mengaktifkan 2FA, tunggu kode berikutnya.</small>
-        </> : <p>Konfirmasi dengan Passkey akun admin yang sedang digunakan.</p>}
+        </> : <label>Password akun admin<input ref={code} type="password" required autoComplete="current-password" readOnly={busy}/></label>}
       </>}
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy}>{busy ? 'Memproses…' : edit ? tr('Simpan akun','Save account') :
-        step === 'totp' ? 'Verifikasi dan kirim OTP' : 'Gunakan Passkey dan kirim OTP'}</button>
+        'Verifikasi dan kirim OTP'}</button>
       {!edit && <button type="button" className="secondary" disabled={busy} onClick={back}>Kembali ke formulir</button>}
     </form>
   </div>
