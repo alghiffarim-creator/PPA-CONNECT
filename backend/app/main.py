@@ -475,7 +475,7 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
     if not user or not user.active or not valid:
         audit(db, 0, 'login_failed', account_key); db.commit()
         raise HTTPException(401, "Email atau password salah")
-    user = db.query(User).filter_by(id=user.id, active=True, password_hash=original_hash).populate_existing().with_for_update().first()
+    user = db.query(User).filter_by(id=user.id, active=True, email=email, password_hash=original_hash).populate_existing().with_for_update().first()
     if not user:
         raise HTTPException(401, "Email atau password salah")
     temporary = db.get(TemporaryPassword, user.id)
@@ -1293,6 +1293,19 @@ def end_session(response:Response,creds:HTTPAuthorizationCredentials=Depends(ses
     db.query(PushDevice).filter_by(session_id=sid,user_id=user.id).delete()
     audit(db,user.id,'logout',user.id);db.commit();response.delete_cookie(ent.COOKIE,path='/',secure=True,httponly=True,samesite='strict');return {'ok':True}
 
+class AdminProof(BaseModel):
+    admin_password: SecretStr
+
+
+def confirm_account_action(request, creds, db, admin, proof):
+    # Non-browser clients retain the original writer policy. Browser sessions
+    # must supply a fresh password, including when signed in using email OTP.
+    if not cloud.CLOUD and not request.cookies.get(ent.COOKIE):
+        account_writer(admin, creds)
+    else:
+        staff_accounts.confirm(db, admin, proof)
+
+
 class AdminUpdate(BaseModel):
     admin_password: SecretStr | None = None
     name: str
@@ -1309,12 +1322,12 @@ def admin_accounts(db:Session=Depends(db_session),admin:User=Depends(account_adm
     accounts = db.query(User).filter(~User.id.in_(db.query(staff_accounts.Removed.uid)))
     return [dict(user_dict(u), pending_email=pending.get(u.id)) for u in accounts.order_by(User.name)]
 @app.put('/api/admin/accounts/{uid}')
-def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
+def admin_update(request:Request,uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:User=Depends(account_admin),creds=Depends(session_credentials)):
     u = staff_accounts.target(db, uid)
     if not data.name.strip() or len(data.name)>120 or not data.department.strip() or len(data.department)>100 or data.role not in ('admin','staff','department_admin'):raise HTTPException(400,'Data akun tidak valid')
     if uid==admin.id and (not data.active or data.role!='admin'):raise HTTPException(400,'Tidak dapat mencabut akses admin sendiri')
     if u.role != "staff" or data.role != "staff" or u.active != data.active:
-        staff_accounts.confirm(db, admin, data.admin_password)
+        confirm_account_action(request, creds, db, admin, data.admin_password)
     changed_access = u.role != data.role or u.department != data.department or u.active != data.active
     u.name=data.name.strip();u.department=data.department.strip();u.role=data.role;u.active=data.active
     if changed_access:
@@ -1330,10 +1343,10 @@ def admin_update(uid:int,data:AdminUpdate,db:Session=Depends(db_session),admin:U
         clear_user(uid)
     return user_dict(u)
 @app.post('/api/admin/accounts/{uid}/reset-password')
-def admin_reset(uid:int,data:ResetIn,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
+def admin_reset(request:Request,uid:int,data:ResetIn,db:Session=Depends(db_session),admin:User=Depends(account_admin),creds=Depends(session_credentials)):
+    confirm_account_action(request, creds, db, admin, data.admin_password)
     u = staff_accounts.target(db, uid)
     if uid==admin.id:raise HTTPException(400,'Gunakan ubah password untuk akun sendiri')
-    staff_accounts.confirm(db, admin, data.admin_password)
     enforce_limit(actions, (admin.id, 'reset_password'), 10, 300)
     require_strong_password(data.password)
     passkeys.revoke_all(db, uid)
@@ -1350,7 +1363,8 @@ def admin_sessions(db:Session=Depends(db_session),admin:User=Depends(account_adm
     rows=db.query(LoginSession).filter(LoginSession.expires>int(time.time()),LoginSession.revoked==False).order_by(LoginSession.created.desc()).limit(200).all()
     return [{'id':r.id,'user_id':r.user_id,'name':(db.get(User,r.user_id).name if db.get(User,r.user_id) else 'Pengguna'),'device':r.device,'created':r.created,'expires':r.expires} for r in rows]
 @app.delete('/api/admin/sessions/{sid}')
-def admin_revoke(sid:str,db:Session=Depends(db_session),admin:User=Depends(account_admin)):
+def admin_revoke(request:Request,sid:str,data:AdminProof | None=None,db:Session=Depends(db_session),admin:User=Depends(account_admin),creds=Depends(session_credentials)):
+    confirm_account_action(request, creds, db, admin, data.admin_password if data else None)
     row=db.get(LoginSession,sid)
     if not row:raise HTTPException(404,'Sesi tidak ditemukan')
     if row.user_id==admin.id:raise HTTPException(400,'Keluar melalui menu profil untuk sesi sendiri')
