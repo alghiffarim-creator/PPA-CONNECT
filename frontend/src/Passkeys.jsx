@@ -58,12 +58,12 @@ export function PasskeyLogin({auth, busy, setBusy, setError, complete, tr}) {
           <Fingerprint size={22}/>{tr('Passkey di perangkat ini','Passkey on this device')}
         </button>
         <small>{tr('PIN atau biometrik yang diizinkan perangkat.', 'Use your screen lock or supported biometrics.')}</small>
-        {!localIds().length && <small>{tr('Baru pertama kali? Masuk dengan password, lalu daftarkan passkey.', 'First time? Sign in with your password, then register a passkey.')}</small>}
+        {!localIds().length && <small>{tr('Gunakan pilihan ini jika Passkey sudah terdaftar.', 'Use this option if you have registered a passkey.')}</small>}
       </>}
     <button className="pk-other" type="button" disabled={busy} onClick={()=>signIn(false)}>
       {tr('Passkey lain atau kunci keamanan','Other passkey or security key')}
     </button>
-    <span>{tr('atau gunakan password','or use your password')}</span>
+
   </div>
 }
 

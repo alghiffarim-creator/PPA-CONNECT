@@ -1,4 +1,7 @@
 """V2.9 second-factor, browser sessions, and protected backup helpers."""
+import re
+import zlib
+import unicodedata
 import base64, hashlib, hmac, json, os, secrets, struct, time, tempfile, subprocess, shutil, io, zipfile
 from pathlib import Path
 from . import antivirus
@@ -109,8 +112,25 @@ def scanner_state():
     return 'off' if not exe else 'configured' if (Path(exe).is_file() or shutil.which(exe)) else 'unavailable'
 
 
+def upload_name(filename):
+    name = Path((filename or "").replace("\\", "/")).name
+    if (not name or len(name) > 250 or name != name.rstrip(" .") or ":" in name
+            or any(unicodedata.category(c) in {"Cc", "Cf"} for c in name)
+            or re.search(r"\.(?:exe|scr|bat|cmd|msi|vbs|ps1|hta|lnk|jar|js)\.", name, re.I)):
+        raise HTTPException(400, "Nama file tidak aman. Ganti nama file sebelum mengunggah.")
+    return name
+
+
+# Reject explicit active PDF actions in addition to the antivirus verdict.
+PDF_ACTION = re.compile(rb"/(?:JavaScript|JS|Launch|EmbeddedFile|RichMedia|SubmitForm|ImportData|XFA)(?=[\s/<>\[\](){}%]|$)")
+
+
 def scan_upload(data, ext):
     """Validate structure before submitting any bytes to ClamAV."""
+    signatures = {".png": data.startswith(b"\x89PNG\r\n\x1a\n"), ".jpg": data.startswith(b"\xff\xd8\xff"), ".jpeg": data.startswith(b"\xff\xd8\xff"), ".gif": data[:6] in (b"GIF87a",b"GIF89a"), ".webp": data[:4]==b"RIFF" and data[8:12]==b"WEBP"}
+    if ext in signatures and not signatures[ext]: raise HTTPException(400, "Isi gambar tidak sesuai ekstensi")
+    audio_signatures = {".webm": data.startswith(b"\x1a\x45\xdf\xa3"), ".ogg": data.startswith(b"OggS"), ".m4a": data[4:8] == b"ftyp", ".wav": data[:4] == b"RIFF" and data[8:12] == b"WAVE", ".3gp": data[4:8] == b"ftyp", ".aac": len(data)>1 and data[0]==255 and data[1]&0xF0==0xF0, ".mp3": data.startswith(b"ID3") or (len(data)>1 and data[0]==255 and data[1]&0xE0==0xE0)}
+    if ext in audio_signatures and not audio_signatures[ext]: raise HTTPException(400, "Isi audio tidak sesuai ekstensi")
     if ext == '.mp4' and data[4:8] != b'ftyp':
         raise HTTPException(400, 'Isi video tidak sesuai ekstensi.')
     if ext in ('.txt', '.csv') and (b'\0' in data or data.lstrip().lower().startswith((b'<html',b'<!doctype html',b'<script',b'<svg'))):
@@ -120,6 +140,8 @@ def scan_upload(data, ext):
         raise HTTPException(400,'Isi file tidak diizinkan')
     if ext=='.pdf' and not data.startswith(b'%PDF-'):
         raise HTTPException(400,'Isi PDF tidak sesuai ekstensi')
+    if ext == '.pdf' and PDF_ACTION.search(data):
+        raise HTTPException(400, 'PDF berisi tindakan aktif atau lampiran. Ekspor ulang sebagai PDF statis.')
     if ext in ('.doc','.xls'):
         raise HTTPException(400,'Format Office lama tidak diterima. Simpan sebagai DOCX atau XLSX tanpa macro.')
     if ext in ('.docx','.xlsx','.pptx'):
@@ -128,12 +150,26 @@ def scan_upload(data, ext):
                 rows=z.infolist(); names={r.filename for r in rows}
                 expected={'.docx':'word/document.xml','.xlsx':'xl/workbook.xml','.pptx':'ppt/presentation.xml'}[ext]
                 if len(names) != len(rows) or len(rows)>2000 or sum(r.file_size for r in rows)>64*1024*1024 or '[Content_Types].xml' not in names or expected not in names: raise ValueError()
+                if len({n.casefold() for n in names}) != len(rows):
+                    raise ValueError()
                 for r in rows:
+                    if (r.orig_filename != r.filename or chr(92) in r.filename
+                            or r.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                            or (r.external_attr >> 16) & 0o170000 == 0o120000):
+                        raise ValueError()
                     low=r.filename.lower();parts=low.replace('\\','/').split('/')
                     if ('..' in parts or low.startswith('/') or ':' in low or r.flag_bits&1
                             or low.startswith(('word/embeddings/', 'xl/embeddings/', 'ppt/embeddings/'))
                             or '/activex/' in low or 'vbaproject' in low or '/embeddings/' in low or low.endswith(('.exe','.dll','.js','.vbs','.bin','.ps1','.cmd','.bat','.lnk','.hta','.jar'))): raise ValueError()
-        except (ValueError,zipfile.BadZipFile,RuntimeError):
+                # Inspect package metadata without extracting any archive to disk.
+                manifest = z.getinfo('[Content_Types].xml')
+                if manifest.file_size > 1024 * 1024:
+                    raise ValueError()
+                types = z.read(manifest).replace(bytes([0]), b'').lower()
+                if any(tag in types for tag in (b'macroenabled', b'vbaproject', b'activex',
+                                                 b'oleobject', b'macrosheet', b'externallink')):
+                    raise ValueError()
+        except (ValueError,zipfile.BadZipFile,RuntimeError,EOFError,OSError,zlib.error):
             raise HTTPException(400,'Dokumen Office tidak valid atau berisi komponen yang diblokir')
     scan_bytes(data)
 

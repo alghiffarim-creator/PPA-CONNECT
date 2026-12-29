@@ -4,7 +4,7 @@ import './protection.css'
 
 const post=body=>({method:'POST',body:JSON.stringify(body)})
 
-export function FirstFactorSetup({data,auth,close,employee=false}) {
+export function FirstFactorSetup({data,auth,close,employee=false,emailReady=false}) {
   const [error,setError]=useState(''), [busy,setBusy]=useState(false)
   const [manual,setManual]=useState(!data.options), [setup,setSetup]=useState(null)
   const [codes,setCodes]=useState([]), [password,setPassword]=useState(''), [otp,setOtp]=useState('')
@@ -39,8 +39,10 @@ export function FirstFactorSetup({data,auth,close,employee=false}) {
     </> : <>
       <h1>{employee?'Siapkan Authenticator admin':'Amankan akun kerja'}</h1>
       <p>{employee?'Selesaikan dalam 10 menit. Data karyawan tetap di formulir. Aktivasi mengakhiri sesi perangkat lain dan login email berikutnya akan diganti dengan Authenticator.':'Pilih satu cara verifikasi dalam 10 menit. Akses data kerja terbuka setelah masuk kembali.'}</p>
+      {!employee && emailReady && !setup && <button className="primary" disabled={busy}
+        onClick={()=>close('Masukkan password baru lalu pilih Kirim OTP ke email.')}>Lanjut dengan OTP email</button>}
       {data.options&&<>
-        <button className="primary" disabled={busy} onClick={()=>register(true)}>Daftar passkey di perangkat ini</button>
+        <button className="secondary" disabled={busy} onClick={()=>register(true)}>Daftar passkey di perangkat ini</button>
         <small>Gunakan wajah, sidik jari atau PIN sesuai dukungan perangkat.</small>
         <button className="secondary" disabled={busy} onClick={()=>register(false)}>Passkey lain atau kunci keamanan</button>
       </>}
