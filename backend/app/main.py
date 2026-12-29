@@ -419,7 +419,7 @@ def seed_admin():
 def background_protection():
     if compact_av.enabled():
         import threading
-        threading.Thread(target=compact_av.worker,daemon=True).start()
+        threading.Thread(target=compact_av.worker,args=(verified_radar_apk,),daemon=True).start()
     cloud_backup.start(engine,[Message.__table__,GroupPost.__table__])
     if cloud.CLOUD and os.getenv('PPA_GMAIL_SELF_TEST'):
         import threading
@@ -429,12 +429,25 @@ def background_protection():
 RADAR_APK_SHA256 = "9fb4a34a1d55c362a3a8c44f9571639f4c35804cae5ab70fc62090d51b923afa"
 
 
+def verified_radar_apk():
+    apk = Path(__file__).parent / "downloads" / "PPA-Radar-V10.6-Android.apk"
+    try:
+        data = apk.read_bytes()
+    except OSError:
+        raise HTTPException(503, "APK belum tersedia.") from None
+    if hashlib.sha256(data).hexdigest() != RADAR_APK_SHA256:
+        raise HTTPException(503, "APK belum dapat diverifikasi. Hubungi admin.")
+    try:
+        ent.scan_bytes(data)
+    except HTTPException:
+        raise HTTPException(503, "APK belum lolos pemeriksaan keamanan.") from None
+    return apk
+
+
 @app.get("/api/downloads/PPA-Radar-V10.6-Android.apk", response_class=FileResponse)
 def android_radar_download(user: User = Depends(current_user)):
-    apk = Path(__file__).parent / "downloads" / "PPA-Radar-V10.6-Android.apk"
-    # Serve only the release that passed the offline scan, even for range requests.
-    if not apk.is_file() or hashlib.sha256(apk.read_bytes()).hexdigest() != RADAR_APK_SHA256:
-        raise HTTPException(503, "APK belum dapat diverifikasi. Hubungi admin.")
+    # Check the entire packaged release before returning even a range response.
+    apk = verified_radar_apk()
     return FileResponse(apk, filename=apk.name, media_type="application/vnd.android.package-archive",
                         headers={"X-Checksum-SHA256": RADAR_APK_SHA256})
 

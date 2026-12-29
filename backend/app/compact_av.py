@@ -89,13 +89,28 @@ def install():
     log.info('PPA ClamAV compact profile ready')
 
 
-def worker():
+def worker(check_release=None):
     while True:
         try:
+            before = stamp
             install()
+            if check_release and stamp != before:
+                verify_release(check_release)
+            before = stamp
             command(['freshclam','--config-file=/app/freshclam.conf','--update-db=daily'],
                     timeout=240,check=True)
             install()
+            if check_release and stamp != before:
+                verify_release(check_release)
         except Exception as exc:
             log.warning('PPA ClamAV refresh failed (%s)', type(exc).__name__)
         time.sleep(6*3600)
+
+
+def verify_release(check_release):
+    # A rejected download must not stop signature refreshes or the chat service.
+    try:
+        check_release()
+        log.info("Radar APK passed server antivirus and digest verification")
+    except Exception as exc:
+        log.warning("Radar APK verification unavailable (%s)", type(exc).__name__)
