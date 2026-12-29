@@ -1,3 +1,4 @@
+import {EmailProof} from './SecurityEmail.jsx'
 import React, {useEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {LockKeyhole, LockKeyholeOpen} from 'lucide-react';
@@ -98,7 +99,7 @@ function Panel({auth,user,users,room,members,title,close}) {
         <label>Frasa kunci lokal (minimal 16 karakter)<input name="passphrase" type="password" required minLength={16} autoComplete="new-password"/></label>
         <p>Simpan frasa secara aman. Kehilangan frasa atau data browser dapat menghilangkan akses riwayat. Reset akun tidak memulihkan kunci.</p>
         <label>Password PPA untuk pendaftaran perangkat<input name="password" type="password" autoComplete="off"/></label>
-        <label>Kode 2FA jika aktif<input name="otp" autoComplete="off"/></label>
+        <EmailProof action="device" auth={auth} user={user} disabled={busy}/>
         <label><input type="checkbox" name="replace"/> Ganti perangkat lama. Perangkat baru tidak memperoleh riwayat lama.</label>
         <button className="primary" disabled={busy}>Buka penyimpanan kunci</button>
       </form> : <>

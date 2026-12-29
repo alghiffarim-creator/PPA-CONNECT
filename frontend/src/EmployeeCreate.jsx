@@ -34,20 +34,14 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
       } else if (step === 'edit') {
         const {method} = await auth(endpoint + '/verification', post())
         if (method !== 'session') {
-          if (!['setup', 'totp', 'passkey'].includes(method)) throw Error('Metode verifikasi tidak tersedia.')
-          setStep(method === 'totp' ? 'totp' : 'password')
+          if (method !== 'password') throw Error('Metode verifikasi tidak tersedia.')
+          setStep('password')
           return
         }
         result = await auth(endpoint, post(form))
       } else {
-        let proof
-        if (step === 'totp') {
-          proof = {otp: code.current.value}
-          code.current.value = ''
-        } else {
-          proof = {admin_password: code.current.value}
-          code.current.value = ''
-        }
+        const proof = {admin_password: code.current.value}
+        code.current.value = ''
         result = await auth(endpoint + '/verified', post({employee: form, ...proof}))
       }
       if (result.pending) startTimer()
@@ -79,13 +73,7 @@ export function EmployeeCreate({auth, user, form, close, saved, children, tr}) {
         <small style={{overflowWrap:'anywhere'}}>{form.role === 'staff' ? 'Klik Simpan akun untuk langsung mengirim OTP ke ' : 'Setelah verifikasi admin, OTP dikirim ke '}{form.email || 'email karyawan'}. Karyawan memasukkan kode sendiri melalui tautan di email.</small>
       </fieldset> : <>
         <p style={{overflowWrap:'anywhere'}}>Kirim undangan ke <strong>{form.email}</strong> ({form.role})</p>
-        {step === 'totp' ? <>
-          <label>Kode Authenticator admin
-            <input ref={code} autoFocus required type="text" inputMode="numeric" autoComplete="one-time-code"
-              pattern="[0-9]{6}" maxLength={6} placeholder="6 digit" readOnly={busy}/>
-          </label>
-          <small>Gunakan kode terbaru untuk akun admin. Jika baru mengaktifkan 2FA, tunggu kode berikutnya.</small>
-        </> : <label>Password akun admin<input ref={code} type="password" required autoComplete="current-password" readOnly={busy}/></label>}
+        <label>Password akun admin<input ref={code} type="password" required autoComplete="current-password" readOnly={busy}/></label>
       </>}
       {error && <p role="alert">{error}</p>}
       <button className="primary" disabled={busy || !!timer}>{timer ? 'Coba lagi dalam '+timer : busy ? 'Memproses…' : edit ? tr('Simpan akun','Save account') :

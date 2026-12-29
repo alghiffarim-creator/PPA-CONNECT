@@ -37,8 +37,8 @@ class EmailLogin(unittest.TestCase):
         return dict(email_challenge=r.json()['email_challenge'],otp=code)
 
     def test_login_and_replay(self):
-        with patch.object(m.passkeys,'keys',return_value=['registered']):
-            self.assertEqual(self.post(email_login=False).status_code,403)
+        with patch.object(m.cloud, 'CLOUD', True):
+            self.assertEqual(self.post(email_login=False).status_code,428)
             valid=self.request()
             self.assertEqual(self.post().status_code,429)
             self.assertEqual(self.post(**dict(valid,otp='invalid')).status_code,401)
@@ -78,13 +78,14 @@ class EmailLogin(unittest.TestCase):
         m.login_accounts.clear(self.key)
         self.assertEqual(self.post(**fresh).status_code,401)
 
-    def test_authenticator_is_preserved(self):
+    def test_legacy_authenticator_users_require_email(self):
         with m.SessionLocal() as db:
             db.add(m.AccountMFA(user_id=self.uid,secret='configured'))
             db.commit()
         try:
-            self.assertEqual(self.post().status_code,400)
-            self.send.assert_not_called()
+            self.assertEqual(self.post(email_login=False,otp="123456").status_code,428)
+            proof = self.request()
+            self.assertEqual(self.post(**proof).status_code,200)
         finally:
             with m.SessionLocal() as db:
                 db.query(m.AccountMFA).filter_by(user_id=self.uid).delete()
@@ -175,3 +176,4 @@ class GmailTransport(unittest.TestCase):
             otp.self_test()
         send.assert_called_once()
         self.assertEqual(send.call_args.args[:2],('sender@gmail.com', 'sender@gmail.com'))
+

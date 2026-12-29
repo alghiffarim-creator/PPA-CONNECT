@@ -4,14 +4,13 @@ import hmac
 import json
 import secrets
 import time
-from urllib.parse import urlsplit
 
-from fastapi import Depends, HTTPException, Request, Response
+from fastapi import Depends, HTTPException, Request
 from sqlalchemy import Column, Integer, String
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 
-from . import main as m, passkeys as pk, email_otp
+from . import main as m, email_otp
 
 GRACE = 300
 
@@ -167,35 +166,3 @@ def verify_code(data: ScreenProof, request: Request, db: Session = Depends(m.db_
     if current.delete(synchronize_session=False) != 1:
         raise HTTPException(400, "Kode sudah digunakan. Minta OTP baru.")
     return unlock(db, user, sid, "email")
-
-
-@m.app.post("/api/security/unlock/options")
-def options(request: Request, response: Response, db: Session = Depends(m.db_session),
-            user=Depends(m.session_user)):
-    sid = binding(request, user)
-    site = pk.origin(request)
-    keys = pk.keys(db, user.id)
-    if not keys:
-        raise HTTPException(400, "Gunakan password. Akun belum memiliki passkey.")
-    m.enforce_limit(m.actions, (user.id, "unlock_options"), 12, 60)
-    opts = pk.webauthn.generate_authentication_options(
-        rp_id=urlsplit(site).hostname, user_verification=pk.UV, timeout=pk.TTL*1000,
-        allow_credentials=[pk.PublicKeyCredentialDescriptor(id=pk.base64url_to_bytes(k.credential)) for k in keys])
-    return pk.begin(response, opts, ("unlock", site, user.id, sid))
-
-
-@m.app.post("/api/security/unlock/passkey")
-def passkey(payload: dict, request: Request, response: Response, db: Session = Depends(m.db_session),
-            user=Depends(m.session_user)):
-    sid = binding(request, user)
-    site = pk.origin(request)
-    challenge, _ = pk.finish(request, response, ("unlock", site, user.id, sid))
-    cid = payload.get("id")
-    if not isinstance(cid, str) or len(cid) > 1400:
-        raise HTTPException(400, "Passkey tidak valid.")
-    key = db.query(pk.Passkey).filter_by(uid=user.id, credential=cid).with_for_update().first()
-    if not key:
-        raise HTTPException(400, "Passkey tidak sesuai.")
-    result = pk.verify(payload, site, challenge, key)
-    key.counter = result.new_sign_count
-    return unlock(db, user, sid, "passkey")

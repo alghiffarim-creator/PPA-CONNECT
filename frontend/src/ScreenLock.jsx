@@ -1,6 +1,5 @@
 import {useOtpTimer} from './otpTimer.js'
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react'
-import {startAuthentication} from '@simplewebauthn/browser'
 import './screen-lock.css'
 
 const post = data => ({method:'POST',body:JSON.stringify(data)})
@@ -81,19 +80,13 @@ export function ScreenLock({accountId, auth, unlock, logout, sharing}) {
       }
       if (method === 'password') await send('password', {password: value})
       else if (method === 'otp') await send('email/verify', {otp: value})
-      else {
-        const optionsJSON = await send('options')
-        const credential = await startAuthentication({optionsJSON})
-        await send('passkey', credential)
-      }
       unlock()
     } catch (e) {
       if (method === 'send' && e.retryAfter) {
         startTimer(e.retryAfter)
         return
       }
-      setError(e.status ? e.message : method === 'passkey' ?
-        'Passkey tidak tersedia atau dibatalkan. Pilih password atau OTP email.' :
+      setError(e.status ? e.message :
         'Tidak dapat terhubung. Periksa jaringan dan coba lagi.')
     } finally {
       pending.current = false
@@ -129,7 +122,6 @@ export function ScreenLock({accountId, auth, unlock, logout, sharing}) {
           {remaining ? 'Kirim ulang dalam '+remaining : 'Kirim ulang kode'}
         </button>}
       </form>
-      {window.PublicKeyCredential && <button className="secondary" disabled={!!busy} onClick={()=>verify('passkey')}>Buka dengan Passkey</button>}
       {sharing && <button className="secondary" onClick={()=>window.dispatchEvent(new Event('ppa-stop-sharing'))}>Hentikan berbagi lokasi</button>}
       <button className="unlock-out" disabled={!!busy} onClick={logout}>Keluar dari akun</button>
     </section>

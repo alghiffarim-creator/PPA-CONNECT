@@ -96,7 +96,7 @@ def gmail_send(sender, recipient, subject, text):
         raise RuntimeError('Missing Gmail message ID')
 
 
-def deliver(recipient, code, *, invite_url=None, screen_unlock=False, change_url=None):
+def deliver(recipient, code, *, invite_url=None, screen_unlock=False, change_url=None, security_action=None):
     if not ready() or not address(recipient):
         raise RuntimeError('Email configuration unavailable')
     sender = os.environ['PPA_EMAIL_FROM'].strip()
@@ -104,7 +104,11 @@ def deliver(recipient, code, *, invite_url=None, screen_unlock=False, change_url
     text = (f'Kode masuk PPA CONNECT Anda {code}. Berlaku 5 menit untuk satu kali masuk. '
             'Jangan bagikan kode ini kepada siapa pun. Jika Anda tidak meminta kode, '
             'segera ubah password melalui situs resmi dan hubungi admin.')
-    if screen_unlock:
+    if security_action:
+        subject = 'Konfirmasi keamanan PPA CONNECT'
+        text = (f'Kode untuk {security_action} adalah {code}. Berlaku 5 menit di browser yang meminta. '
+                'Jangan berikan kode kepada siapa pun. Jika tidak meminta, hubungi admin.')
+    elif screen_unlock:
         subject = 'Kode buka layar PPA CONNECT'
         text = (f'Kode untuk membuka layar PPA CONNECT Anda adalah {code}. '
                 'Gunakan di browser yang meminta kode dalam 5 menit. '
@@ -149,7 +153,7 @@ def send(db, user):
     if row and row.issued:
         check_resend(now, row.issued)
     if not ready() or not address(user.email):
-        raise HTTPException(503, 'Pengiriman OTP email belum tersedia. Gunakan Passkey atau hubungi admin.')
+        raise HTTPException(503, 'Pengiriman OTP email belum tersedia. Hubungi admin.')
     m.enforce_limit(m.actions, ('email-send',user.id), 5, SEND_WINDOW)
     m.enforce_limit(m.actions, 'email-total', 60, SEND_WINDOW)
     code = f'{secrets.randbelow(1000000):06d}'
@@ -165,7 +169,7 @@ def send(db, user):
         db.query(Challenge).filter_by(uid=uid, nonce=nonce).delete()
         m.audit(db, uid, 'email_delivery_failed')
         db.commit()
-        raise HTTPException(503, 'Kode belum terkirim. Coba lagi nanti atau gunakan Passkey.') from None
+        raise HTTPException(503, 'Kode belum terkirim. Coba lagi nanti.') from None
     m.audit(db, uid, 'email_requested')
     db.commit()
     return {'email_challenge':nonce}

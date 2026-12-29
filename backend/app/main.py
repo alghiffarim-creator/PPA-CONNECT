@@ -277,9 +277,9 @@ def audit(db, uid, action, target=""):
 def session_user(request: Request, creds: Optional[HTTPAuthorizationCredentials] = Depends(session_credentials), db: Session = Depends(db_session)):
     if not creds: raise HTTPException(401, "Silakan login")
     payload = decode_token(creds.credentials)
-    if cloud.CLOUD and not payload.get('verified') and (request is None or request.url.path not in {
-            '/api/auth/logout','/api/field/me/radius/inside','/api/field/me/radius/stop'}):
-        raise HTTPException(401,"Masuk ulang dengan passkey atau password dan 2FA.")
+    field = payload.get("sid", "").startswith("field-")
+    if cloud.CLOUD and not field and not payload.get("verified"):
+        raise HTTPException(401,"Masuk ulang dengan password dan OTP email.")
     if payload.get("sid","").startswith("field-") and (request is None or request.url.path not in {
         "/api/field/me/radius"+suffix for suffix in ("","/start","/inside","/stop","/reply")
     } | {"/api/auth/logout"}):
@@ -294,19 +294,9 @@ def current_user(request: Request, creds: Optional[HTTPAuthorizationCredentials]
         raise HTTPException(423, "Layar terkunci.")
     return user
 
-def enrollment_user(request: Request, creds=Depends(session_credentials), db=Depends(db_session)):
-    if not creds:
-        raise HTTPException(401,"Masuk kembali untuk mendaftar.")
-    payload = decode_token(creds.credentials)
-    sid = payload.get("sid","")
-    if not sid.startswith("setup-"):
-        return current_user(request, creds, db)
-    if request.headers.get('authorization') or not valid_session(db,payload['sub'],sid,enrollment=True):
-        raise HTTPException(401,"Pendaftaran berakhir. Masuk kembali.")
-    user = db.query(User).filter_by(id=payload['sub'],active=True).with_for_update().first()
-    if not user:
-        raise HTTPException(401,"Akun tidak aktif.")
-    passkeys.check_enrollment(db,user,creds.credentials)
+def enrollment_user(user=Depends(current_user)):
+    if cloud.CLOUD:
+        raise HTTPException(410, "Gunakan OTP email.")
     return user
 
 
@@ -316,18 +306,19 @@ def admin_only(user: User = Depends(current_user)):
 
 def account_admin(user=Depends(admin_only), creds=Depends(session_credentials)):
     if cloud.CLOUD and not decode_token(creds.credentials).get("verified"):
-        raise HTTPException(403, "Untuk mengelola akun, masuk kembali dengan passkey atau password dan 2FA. Daftarkan di Pengaturan jika belum tersedia.")
+        raise HTTPException(403, "Untuk mengelola akun, masuk dengan password dan OTP email.")
     return user
 
 
 def account_writer(admin=Depends(account_admin), creds=Depends(session_credentials)):
     if decode_token(creds.credentials).get("sid","").startswith("email-"):
-        raise HTTPException(403, "Masuk dengan Passkey atau Authenticator untuk mengubah akun karyawan.")
+        raise HTTPException(403, "Gunakan formulir verifikasi admin.")
     return admin
 
 
 def clear_pending_access(db, uid, keep_sid=None):
     """Cancel unfinished logins and detach notifications in the revocation transaction."""
+    db.query(action_otp.Code).filter_by(uid=uid).delete(synchronize_session=False)
     staff_accounts.cancel(db, uid)
     db.query(employee_invites.Invitation).filter_by(issuer=uid).delete(synchronize_session=False)
     db.query(email_otp.Challenge).filter_by(uid=uid).delete(synchronize_session=False)
@@ -356,7 +347,6 @@ class LoginIn(BaseModel):
     password: str
     otp: str = ""
     browser: bool = False
-    offer_passkey: bool = False
 class UserIn(BaseModel):
     name: str
     email: str
@@ -480,6 +470,8 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         raise HTTPException(401, "Email atau password salah")
     temporary = db.get(TemporaryPassword, user.id)
     if temporary:
+        if cloud.CLOUD and not data.browser:
+            raise HTTPException(403, "Ganti password sementara di situs PPA CONNECT dahulu.")
         if temporary.expires <= time.time():
             raise HTTPException(403, "Password sementara kedaluwarsa. Minta reset kepada admin.")
         if not data.new_password:
@@ -487,38 +479,34 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         require_strong_password(data.new_password)
         if data.password == data.new_password:
             raise HTTPException(400, "Pilih password baru yang berbeda.")
-    mfa=db.get(AccountMFA,user.id)
+    mfa = None if cloud.CLOUD else db.get(AccountMFA, user.id)
     if data.email_login:
         if not data.browser or temporary:
-            raise HTTPException(400, 'Gunakan login web dengan password permanen.')
+            raise HTTPException(400, "Gunakan login web dengan password permanen.")
         if mfa and mfa.secret:
-            raise HTTPException(400, 'Authenticator aktif. Gunakan Masuk biasa atau Passkey.')
+            raise HTTPException(400, "Gunakan kode Authenticator lokal.")
         if not data.email_challenge:
             return email_otp.send(db, user)
         email_otp.verify(db, user, data.email_challenge, data.otp.strip())
+    elif cloud.CLOUD and data.browser and not temporary:
+        raise HTTPException(428, "Kirim OTP ke email untuk masuk.")
     elif mfa and mfa.secret:
-        if not data.otp.strip():raise HTTPException(428,'Masukkan kode Authenticator atau recovery code.')
-        if not consume_factor(db,mfa,data.otp):
-            audit(db,user.id,'mfa_failed',user.id);db.commit()
-            raise HTTPException(401,'Kode verifikasi tidak valid atau telah digunakan.')
+        if not data.otp.strip():
+            raise HTTPException(428, "Masukkan kode Authenticator atau recovery code.")
+        if not consume_factor(db, mfa, data.otp):
+            audit(db, user.id, 'mfa_failed', user.id)
+            db.commit()
+            raise HTTPException(401, "Kode tidak valid.")
     protected = data.email_login or bool(mfa and mfa.secret)
-    if cloud.CLOUD and not protected:
-        if not data.browser:
-            if not data.otp:
-                raise HTTPException(428,"Ambil kode Radar di Pengaturan web setelah masuk dengan passkey.")
-            if not field_access.consume(db,user.id,data.otp):
-                audit(db,user.id,"radar_code_failed"); db.commit()
-                raise HTTPException(401,"Kode Radar salah atau sudah berakhir.")
-            protected = True
-        elif passkeys.keys(db,user.id):
-            if email_otp.ready():
-                raise HTTPException(403,"Gunakan Passkey atau pilih Kirim OTP ke email.")
-            raise HTTPException(403,"Gunakan tombol Passkey untuk masuk. Jika perangkat hilang, hubungi admin.")
     login_accounts.clear(account_key)
     if temporary:
         user.password_hash = hash_password(data.new_password)
         db.delete(temporary)
         audit(db, user.id, "temporary_password_changed", user.id)
+        if cloud.CLOUD:
+            clear_pending_access(db, user.id)
+            db.commit()
+            return {"password_changed": True}
     elif os.getenv("PPA_REHASH_ON_LOGIN", "1") == "1" and not user.password_hash.startswith(ARGON_PREFIX):
         upgraded = hash_password(data.password)
         changed = db.query(User).filter_by(id=user.id, password_hash=user.password_hash).update(
@@ -526,42 +514,28 @@ def login(data: LoginIn, request: Request, response: Response, db: Session = Dep
         if changed != 1:
             raise HTTPException(409, "Silakan ulangi login.")
         audit(db, user.id, "password_hash_upgrade", user.id)
-    return issue_session(db, user, request, response, data.browser, data.offer_passkey and not data.email_login, verified=protected, email_login=data.email_login)
+    return issue_session(db, user, request, response, data.browser, verified=protected, email_login=data.email_login)
 
 
-def issue_session(db, user, request, response, browser, offer_passkey=False, verified=False, email_login=False):
+def issue_session(db, user, request, response, browser, verified=False, email_login=False):
     if browser and request.cookies.get(ent.COOKIE):
         try:
             previous=decode_token(request.cookies[ent.COOKIE]);old=db.get(LoginSession,previous.get('sid'))
             if old and old.user_id==previous['sub']:old.revoked=True
         except HTTPException:pass
-    setup = cloud.CLOUD and browser and not verified
-    scope = 'setup-' if setup else 'field-' if cloud.CLOUD and not browser else ''
+    if cloud.CLOUD and browser and not (verified and email_login):
+        raise HTTPException(428, "Verifikasi OTP email diperlukan.")
+    scope = 'field-' if cloud.CLOUD and not browser else ''
     sid=('email-' if email_login else scope)+secrets.token_hex(24); now=int(time.time())
-    lifetime = 600 if setup else 43200
+    lifetime = 43200
     db.add(LoginSession(id=sid,user_id=user.id,device=request.headers.get('user-agent','Unknown')[:250],created=now,expires=now+lifetime))
-    audit(db,user.id,'enrollment_start' if setup else 'radar_login' if scope else 'login',user.id);db.commit()
+    audit(db,user.id,'radar_login' if scope else 'login',user.id);db.commit()
     token=make_token(user,sid,verified)
     if browser:
         response.set_cookie(ent.COOKIE,token,max_age=lifetime,path='/',secure=True,httponly=True,samesite='strict')
-        if setup:
-            result = {'enrollment_required':True,'uid':user.id}
-            try:
-                binding = ('register', passkeys.origin(request), user.id, sid)
-                result['options'] = passkeys.prepare_registration(db,user,response,binding)
-            except HTTPException:
-                pass
-            return result
-        result = {'user': user_dict(user), 'session': 'cookie'}
-        if offer_passkey and (verified or not passkeys.needs_trusted_session(db, user)):
-            # Only a just-completed password login (including MFA, if enabled).
-            try:
-                binding = ('register', passkeys.origin(request), user.id, sid)
-                result['passkey_options'] = passkeys.prepare_registration(db, user, response, binding)
-            except HTTPException:
-                # A full credential list or unavailable challenge must not block login.
-                pass
-        return result
+        return {'user': user_dict(user), 'session': 'cookie'}
+    if cloud.CLOUD:
+        return {"access_token": token, "token_type": "bearer"}
     return {"access_token":token,"token_type":"bearer","user":user_dict(user)}
 
 @app.get("/api/auth/me")
@@ -573,11 +547,10 @@ def me(user: User = Depends(session_user), db: Session = Depends(db_session), cr
 @app.post("/api/auth/change-password")
 def change_password(data: PasswordIn, creds: HTTPAuthorizationCredentials = Depends(session_credentials), db: Session = Depends(db_session), user: User = Depends(current_user)):
     enforce_limit(actions, (user.id, "password_change"), 5, 300)
-    passkeys.check_enrollment(db, user, creds.credentials)
     require_strong_password(data.new_password)
     if data.current_password == data.new_password:
         raise HTTPException(400, "Password baru harus berbeda.")
-    reauthenticate(db,user,data.current_password,data.otp,"password_change")
+    reauthenticate(db,user,data.current_password,data.otp,"password_change",creds)
     user.password_hash = hash_password(data.new_password); sid=decode_token(creds.credentials).get("sid"); db.query(LoginSession).filter(LoginSession.user_id==user.id,LoginSession.id!=sid).update({"revoked":True}); clear_pending_access(db,user.id,sid); audit(db,user.id,"password_change",user.id); db.commit()
     return {"message":"Password berhasil diubah"}
 
@@ -1524,7 +1497,7 @@ def push_test(data:PushEndpointIn,creds:HTTPAuthorizationCredentials=Depends(ses
 
 @app.get('/api/security/status')
 def security_status(db:Session=Depends(db_session),user:User=Depends(current_user),creds=Depends(session_credentials)):
-    return {"admin_mfa_locked": cloud.CLOUD and user.role in ("admin","department_admin") and not passkeys.keys(db,user.id),"account_step_up": cloud.CLOUD and user.role=="admin" and not decode_token(creds.credentials).get("verified"),"version":"3.0.11", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
+    return {"email_otp":email_otp.ready(),"version":"3.0.11", "cloud_mode":cloud.CLOUD,"database_backend":engine.dialect.name,"storage_backend":storage.backend_name(), "mfa_enabled":not cloud.CLOUD and bool((m:=db.get(AccountMFA,user.id)) and m.secret), "scanner":ent.scanner_state(), "password_min":14, "hash_algorithm":"Argon2id", "hash_rounds":3, "memory_kib":65536, "login_attempts":5,
             "login_window_seconds":300, "push_library":push_transport.transport_available(),
             "legacy_password_hash":not user.password_hash.startswith(ARGON_PREFIX)}
 
@@ -1541,7 +1514,9 @@ def consume_factor(db,mfa,code,allow_recovery=True):
     count=db.query(AccountMFA).filter_by(user_id=mfa.user_id,recovery=old,secret=mfa.secret).update({'recovery':json.dumps([v for v in rows if v!=digest])},synchronize_session=False)
     return count==1
 
-def reauthenticate(db,user,password,otp,action):
+def reauthenticate(db,user,password,otp,action,creds=None):
+    if cloud.CLOUD:
+        return action_otp.consume(db, user, creds, action, password, otp)
     enforce_limit(actions,(user.id,'sensitive'),5,300)
     valid = verify_password(password, user.password_hash)
     row = db.get(AccountMFA, user.id)
@@ -1560,7 +1535,6 @@ class MfaIn(BaseModel):
 
 @app.post('/api/security/mfa/setup')
 def mfa_setup(data:MfaIn,creds=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(enrollment_user)):
-    passkeys.check_enrollment(db, user, creds.credentials)
     enforce_limit(actions,(user.id,'mfa_setup'),5,300)
     if not verify_password(data.password,user.password_hash):raise HTTPException(400,'Password saat ini salah.')
     row=db.get(AccountMFA,user.id)
@@ -1571,7 +1545,6 @@ def mfa_setup(data:MfaIn,creds=Depends(session_credentials),db:Session=Depends(d
 
 @app.post('/api/security/mfa/confirm')
 def mfa_confirm(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(enrollment_user)):
-    passkeys.check_enrollment(db, user, creds.credentials)
     enforce_limit(actions,(user.id,'mfa_confirm'),5,300)
     if not verify_password(data.password,user.password_hash):raise HTTPException(400,'Password saat ini salah.')
     row=db.get(AccountMFA,user.id)
@@ -1591,8 +1564,7 @@ def mfa_confirm(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_cr
 def mfa_disable(data:MfaIn,creds:HTTPAuthorizationCredentials=Depends(session_credentials),db:Session=Depends(db_session),user:User=Depends(current_user)):
     row=db.get(AccountMFA,user.id)
     if cloud.CLOUD:
-        if not passkeys.keys(db, user.id) or not decode_token(creds.credentials).get("verified"):
-            raise HTTPException(403, "Daftarkan passkey dan login ulang sebelum mengganti 2FA.")
+        raise HTTPException(410, "Gunakan OTP email.")
     if not row or not row.secret:raise HTTPException(400,'2FA belum aktif.')
     reauthenticate(db,user,data.password,data.otp,'mfa_disable')
     row=db.get(AccountMFA,user.id);row.secret='';row.pending='';row.pending_until=0;row.last_step=-1;row.recovery='[]'
@@ -1631,7 +1603,7 @@ from . import radar
 from . import radius
 from . import sealed, field_access, email_otp
 from . import passkeys
-from . import session_guard
+from . import session_guard, action_otp
 from . import employee_verification, employee_invites, staff_accounts
 
 # Same-origin production SPA (no dev server, no source files, API/WS registered first).
