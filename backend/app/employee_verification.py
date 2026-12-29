@@ -41,11 +41,17 @@ class VerifiedCreation(BaseModel):
     employee: core.UserIn
     otp: SecretStr | None = None
     assertion: dict | None = None
+    admin_password: SecretStr | None = None
 
 
 def verify_once(db, admin, data, request, response, scope):
-    if (data.otp is None) == (data.assertion is None):
+    if sum(v is not None for v in (data.otp, data.assertion, data.admin_password)) != 1:
         raise HTTPException(400, "Pilih satu metode verifikasi.")
+    if data.admin_password is not None:
+        if not scope[3].startswith("email-") or not core.verify_password(
+                data.admin_password.get_secret_value(), admin.password_hash):
+            raise HTTPException(403, "Periksa password admin.")
+        return
     if data.otp is not None:
         code = data.otp.get_secret_value()
         factor = db.get(core.AccountMFA, admin.id)

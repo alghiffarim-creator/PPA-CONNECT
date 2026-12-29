@@ -319,6 +319,6 @@ function App(){
  </EmployeeCreate>}{(error||notice)&&<div className={'toast '+(error?'bad':'')} role="status"><span>{error||notice}</span><button className="icon-btn" aria-label="Dismiss" onClick={()=>{setError('');setNotice('')}}><X size={18}/></button></div>}</div>
 }
 import {EmployeeActivation} from './EmployeeActivation.jsx'
-const invite = /^#aktivasi\/([a-f0-9]{48})$/.exec(location.hash)
-createRoot(document.getElementById('root')).render(invite ? <EmployeeActivation invitation={invite[1]}/> : <App/>);
+const invite = /^#(aktivasi|ganti-email)\/([a-f0-9]{48})$/.exec(location.hash)
+createRoot(document.getElementById('root')).render(invite ? <EmployeeActivation invitation={invite[2]} change={invite[1]==='ganti-email'}/> : <App/>);
 if('serviceWorker' in navigator && window.isSecureContext )navigator.serviceWorker.register('/sw.js',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{});
