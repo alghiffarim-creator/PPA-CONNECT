@@ -871,17 +871,13 @@ async def upload_attachment(background: BackgroundTasks, file: UploadFile = File
         check_recipient(db, user, recipient_id)
     await upload_db(creds, authorize)
     if len(body) > 4000: raise HTTPException(400, "Pesan terlalu panjang")
-    name = Path((file.filename or "file").replace("\\", "/")).name[:250]
+    name = ent.upload_name(file.filename)
     ext = Path(name).suffix.lower()
     if ext not in FILE_TYPES: raise HTTPException(400, "Jenis file tidak didukung")
     content = await file.read(MAX_FILE + 1)
     if not content or len(content) > MAX_FILE: raise HTTPException(400, "File kosong atau melebihi 10 MB")
     # Only render raster images with recognized signatures; other files are downloads.
     media = FILE_TYPES[ext]
-    signatures = {".png": content.startswith(b"\x89PNG\r\n\x1a\n"), ".jpg": content.startswith(b"\xff\xd8\xff"), ".jpeg": content.startswith(b"\xff\xd8\xff"), ".gif": content[:6] in (b"GIF87a",b"GIF89a"), ".webp": content[:4]==b"RIFF" and content[8:12]==b"WEBP"}
-    if ext in signatures and not signatures[ext]: raise HTTPException(400, "Isi gambar tidak sesuai ekstensi")
-    audio_signatures = {".webm": content.startswith(b"\x1a\x45\xdf\xa3"), ".ogg": content.startswith(b"OggS"), ".m4a": content[4:8] == b"ftyp", ".wav": content[:4] == b"RIFF" and content[8:12] == b"WAVE", ".3gp": content[4:8] == b"ftyp", ".aac": len(content)>1 and content[0]==255 and content[1]&0xF0==0xF0, ".mp3": content.startswith(b"ID3") or (len(content)>1 and content[0]==255 and content[1]&0xE0==0xE0)}
-    if ext in audio_signatures and not audio_signatures[ext]: raise HTTPException(400, "Isi audio tidak sesuai ekstensi")
     await run_in_threadpool(ent.scan_upload,content,ext)
     key = storage.new_key(uuid.uuid4().hex + ext)
     await run_in_threadpool(storage.put,UPLOAD_DIR,key,content)
@@ -1100,7 +1096,8 @@ async def company_upload(file:UploadFile=File(...), scope:str=Form('department')
         return user.id, 'all' if scope=='all' else 'dept:'+str(user.department)
     uid, audience = await upload_db(creds, authorize)
     enforce_limit(actions, (uid,'upload'), 20, 60)
-    name=Path((file.filename or 'file').replace('\\','/')).name[:250]; ext=Path(name).suffix.lower()
+    name = ent.upload_name(file.filename)
+    ext = Path(name).suffix.lower()
     if ext not in FILE_TYPES: raise HTTPException(400,'Jenis file tidak didukung')
     content=await file.read(MAX_FILE+1)
     if not content or len(content)>MAX_FILE: raise HTTPException(400,'File kosong atau melebihi 10 MB')
