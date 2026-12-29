@@ -36,6 +36,8 @@ class RadarService:Service(){
     private val connectivity by lazy {getSystemService(ConnectivityManager::class.java)}
     private lateinit var api:Api
     private lateinit var fence:Fence
+    private lateinit var projection:JSONObject
+    private var lastMotion:MotionFix?=null
     private var shift=0
     private var key=""
     private var sequence=0L
@@ -104,6 +106,7 @@ class RadarService:Service(){
             check(info.getInt("protocol")==10)
             val plan=info.getJSONObject("plan")
             fence=Fence(plan)
+            projection=plan.getJSONObject("projection")
             shift=info.getInt("shift")
             if(ended) return
             val sent=now()
@@ -144,6 +147,7 @@ class RadarService:Service(){
         old?.let{runCatching {fused.removeLocationUpdates(it)}}
         interval=0
         previous=null
+        lastMotion=null
     }
 
     private fun disableGps(){
@@ -289,6 +293,7 @@ class RadarService:Service(){
         if(now()-lastSignal>(interval.coerceAtLeast(12)+6)*1000){
             Session.gps="Belum tersedia"
             previous=null
+            lastMotion=null
             send(null,true)
             // A lost provider may stop delivering callbacks without a failure.
             if(callback!=null && !ended && !onBreak && !reconnect && now()-lastProviderContact>=60000){
@@ -297,6 +302,27 @@ class RadarService:Service(){
             }
         }
     }
+    private fun checkedFix(fix:Location,stamp:Long):Reading {
+        val raw=fence.check(fix.latitude,fix.longitude,fix.accuracy.toDouble())
+        val position=raw.position
+        if(position==null || !fix.hasSpeed() || !fix.hasBearing() ||
+            !fix.hasSpeedAccuracy() || !fix.hasBearingAccuracy()){
+            lastMotion=null
+            return raw
+        }
+        val current=MotionFix(position.getDouble("north"),position.getDouble("east"),
+            fix.accuracy.toDouble(),stamp,fix.speed.toDouble(),fix.bearing.toDouble(),
+            fix.speedAccuracyMetersPerSecond.toDouble(),fix.bearingAccuracyDegrees.toDouble())
+        val corrected=adaptGps(lastMotion,current)
+        lastMotion=current.takeIf{it.reliable()}
+        if(corrected===current) return raw
+        val origin=projection.getJSONArray("referenceLatLon")
+        val scale=projection.getJSONArray("metresPerDegreeLatLon")
+        val checked=fence.check(origin.getDouble(0)+corrected.north/scale.getDouble(0),
+            origin.getDouble(1)+corrected.east/scale.getDouble(1),corrected.accuracy)
+        return if(checked.position!=null) checked else raw
+    }
+
     private fun sample(fix:Location){
         val stamp=fix.elapsedRealtimeNanos/1000000
         if(!gps() || !fix.hasAccuracy() ||
@@ -305,9 +331,10 @@ class RadarService:Service(){
         providerRetry.clear()
         freshAfter=stamp
         Session.gps="±${ceil(fix.accuracy.toDouble()).toInt()} m"
-        val reading=fence.check(fix.latitude,fix.longitude,fix.accuracy.toDouble())
+        val reading=checkedFix(fix,stamp)
         if(reading.outside){
             previous=null
+            lastMotion=null
             send(null,false)
             if(!ended && !onBreak && !reconnect) Session.message="Di luar pagar · posisi tidak dikirim"
             return
