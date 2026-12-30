@@ -1,7 +1,7 @@
 name: Assemble signed Wara V10.7
 on:
   push:
-    branches: ['ops/assemble-wara-107-*']
+    branches: ['ops/assemble-wara-107-1']
 permissions:
   actions: read
   contents: write
