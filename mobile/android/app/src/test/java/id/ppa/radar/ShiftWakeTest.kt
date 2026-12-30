@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ShiftWakeTest {
+    @Test fun refreshOnceBeforeTimeout(){
+        for(i in listOf(12L,20L)){
+            assertFalse(refreshDue(i,i*1000+4999,false))
+            assertTrue(refreshDue(i,i*1000+5000,false))
+            assertFalse(refreshDue(i,i*1000+5001,true))
+            assertFalse(refreshDue(i,missingFixMs(i),false))
+        }
+        assertFalse(refreshDue(0,20000,false))
+    }
+    @Test fun onlyRecoverNetworkOutages(){
+        assertTrue(retryOnNetwork(true,true,true))
+        assertFalse(retryOnNetwork(false,true,true))
+        assertFalse(retryOnNetwork(true,false,true))
+        assertFalse(retryOnNetwork(true,true,false))
+    }
     @Test fun boundedGpsCadence(){
         for(still in listOf(false,true)) for(low in listOf(false,true)){
             val seconds=requestSeconds(still,low)

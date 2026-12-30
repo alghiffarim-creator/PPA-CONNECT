@@ -47,3 +47,11 @@ class ShiftWakeReceiver:BroadcastReceiver(){
         Session.service?.wakeForLunch()
     }
 }
+
+// Try once before missingFixMs. A replacement request must not mask a stale fix.
+internal fun refreshDue(interval:Long,silence:Long,alreadyRequested:Boolean):Boolean =
+    !alreadyRequested && interval in 12L..20L &&
+        silence >= interval*1000L+5000L && silence < missingFixMs(interval)
+
+internal fun retryOnNetwork(reconnecting:Boolean,validated:Boolean,waitingForNetwork:Boolean) =
+    reconnecting && validated && waitingForNetwork

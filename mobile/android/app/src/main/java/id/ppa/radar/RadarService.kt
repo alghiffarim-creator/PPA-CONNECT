@@ -70,6 +70,23 @@ class RadarService:Service(){
     }
     private val providerRetry=RetryWindow()
     private var reconnect=false
+    private var refreshed=false
+    private var waitingForNetwork=false
+    private var watching=false
+    private val networkEvents=object:ConnectivityManager.NetworkCallback(){
+        override fun onCapabilitiesChanged(network:android.net.Network,caps:NetworkCapabilities){
+            if(ended || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+            runCatching {
+                io.execute {
+                    if(!ended && retryOnNetwork(reconnect,network==connectivity.activeNetwork,waitingForNetwork)){
+                        waitingForNetwork=false
+                        retry.clear()
+                        guarded { tick() }
+                    }
+                }
+            }
+        }
+    }
     private var freshAfter=0L
     private var gpsOff=false
     private var interval=0L
@@ -117,6 +134,7 @@ class RadarService:Service(){
             if(Build.VERSION.SDK_INT>=29)
                 startForeground(10,notification(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
             else startForeground(10,notification())
+            watching=runCatching { connectivity.registerDefaultNetworkCallback(networkEvents) }.isSuccess
             io.execute {begin(intent.getBooleanExtra("stationary",false),intent.getBooleanExtra("autoResume",false),intent.getBooleanExtra("includeMusala",false))}
         } catch(e:Exception){finish("Izin lokasi atau notifikasi tidak tersedia.")}
         return START_NOT_STICKY
@@ -294,7 +312,11 @@ class RadarService:Service(){
                 }
             }
             if(now()<retry.next) return
-            if(BuildConfig.ORIGIN!="https://localhost:8443" && !online()) return disconnected()
+            if(BuildConfig.ORIGIN!="https://localhost:8443" && !online()){
+                waitingForNetwork=true
+                return disconnected()
+            }
+            waitingForNetwork=false
             val enabled=gps()
             if(!enabled && !gpsOff && !onBreak && !reconnect) return disableGps()
             if(reconnect || (gpsOff && enabled) || now()-lastSignal>=44000){
@@ -338,7 +360,13 @@ class RadarService:Service(){
         if(changed) runCatching {notifications.notify(10,notification())}
     }
     private fun tick(){
-        if(now()-lastSignal>missingFixMs(interval)){
+        val silence=now()-lastSignal
+        if(callback!=null && refreshDue(interval,silence,refreshed)){
+            refreshed=true
+            freshAfter=now()
+            subscribe(interval,true)
+        }
+        if(silence>missingFixMs(interval)){
             Session.gps="Belum tersedia"
             previous=null
             lastMotion=null
@@ -376,6 +404,7 @@ class RadarService:Service(){
         if(!gps() || !fix.hasAccuracy() ||
             !freshFix(now(),stamp,freshAfter,System.currentTimeMillis()-fix.time,fix.accuracy)) return
         lastProviderContact=now()
+        refreshed=false
         providerRetry.clear()
         freshAfter=stamp
         Session.gps="±${ceil(fix.accuracy.toDouble()).toInt()} m"
@@ -451,6 +480,7 @@ class RadarService:Service(){
         ended=true
         main.post {
             main.removeCallbacks(endShift)
+            if(watching) runCatching { connectivity.unregisterNetworkCallback(networkEvents) }
             lunchWake.cancel()
             releaseGps()
             Session.service=null
