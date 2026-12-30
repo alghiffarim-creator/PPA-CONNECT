@@ -32,14 +32,16 @@ export function HomePage({auth,user,employeeGroups,totalUnread,open,motionEnable
  return <div className="social-home"><header className="home-hero"><div><span className="home-kicker">PPA DIGITAL WORKSPACE <i/></span><h2>{greet}, {user.name}!</h2><p>Terhubung, berkolaborasi, dan bergerak bersama.</p><small>{clock.toLocaleDateString('id-ID',{weekday:'long',day:'numeric',month:'long',year:'numeric'})} · {user.department}</small><button className="home-hero-btn" onClick={()=>open('chat')}>Buka pesan <ArrowRight size={16}/></button></div><img className="home-hero-logo" src="/ppa-logo.png" alt="Logo PPA"/></header>
   <section className="radar-download" aria-label="PPA Radar Android">
     <Smartphone size={22} aria-hidden="true"/>
-    <div><strong>PPA Radar untuk Android</strong><small>Android 8 ke atas · Google Play Services · 3,6 MB</small>
+    <div><strong>PPA Radar Wara V10.7</strong><small>Android 8 ke atas · Google Play Services · 3,7 MB</small>
+      <small>Pasang sebagai aplikasi baru. V10.6 boleh tetap terpasang. Hentikan berbagi di aplikasi lama, lalu masuk dan izinkan GPS di PPA Radar Wara.</small>
+      <small>Untuk berbagi di musala, centang “Sertakan area musala” saat memulai sesi.</small>
       <details className="apk-integrity"><summary>Periksa SHA-256</summary>
         <small>Cocokkan dengan SHA-256 file unduhan sebelum instalasi. Jika berbeda, jangan instal dan hubungi admin.</small>
-        <code>9fb4a34a1d55c362a3a8c44f9571639f4c35804cae5ab70fc62090d51b923afa</code>
+        <code>7746837f8371c1157cd0d01305cfda1e098f1cd8c31160d648d7f44115b2faf0</code>
       </details>
     </div>
-    <a href="/api/downloads/PPA-Radar-V10.6-Android.apk" download="PPA-Radar-V10.6-Android.apk">
-      <Download size={17} aria-hidden="true"/> Unduh APK Android V10.6
+    <a href="/api/downloads/PPA-Radar-V10.7-Android.apk" download="PPA-Radar-V10.7-Android.apk">
+      <Download size={17} aria-hidden="true"/> Unduh APK Android V10.7
     </a>
   </section>
   <div className="home-stats">

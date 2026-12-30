@@ -426,11 +426,11 @@ def background_protection():
         threading.Thread(target=email_otp.self_test, daemon=True).start()
 
 
-RADAR_APK_SHA256 = "9fb4a34a1d55c362a3a8c44f9571639f4c35804cae5ab70fc62090d51b923afa"
+RADAR_APK_SHA256 = "7746837f8371c1157cd0d01305cfda1e098f1cd8c31160d648d7f44115b2faf0"
 
 
 def verified_radar_apk():
-    apk = Path(__file__).parent / "downloads" / "PPA-Radar-V10.6-Android.apk"
+    apk = Path(__file__).parent / "downloads" / "PPA-Radar-V10.7-Android.apk"
     try:
         data = apk.read_bytes()
     except OSError:
@@ -444,7 +444,7 @@ def verified_radar_apk():
     return apk
 
 
-@app.get("/api/downloads/PPA-Radar-V10.6-Android.apk", response_class=FileResponse)
+@app.get("/api/downloads/PPA-Radar-V10.7-Android.apk", response_class=FileResponse)
 def android_radar_download(user: User = Depends(current_user)):
     # Check the entire packaged release before returning even a range response.
     apk = verified_radar_apk()
