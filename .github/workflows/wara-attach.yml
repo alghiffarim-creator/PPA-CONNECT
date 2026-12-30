@@ -1,0 +1,66 @@
+name: Assemble signed Wara V10.9
+on:
+  push:
+    branches: ['ops/assemble-wara-109-*']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  assemble:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: d07f08aa5ac7d7e9e22e9ba5f5c98ee487b0f825
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Radar-V10.9-unsigned-for-signing
+          github-token: ${{ github.token }}
+          run-id: 52668116139
+          path: candidate
+      - name: Attach offline signature, then verify package, alignment, signature and content
+        run: |
+          set -euo pipefail
+          echo "8b7724de2e1079ee98570afb2fbe3e3d798ef6a078cd35e39374873a2d8127cd  candidate/Radar-V10.9-unsigned.apk" | sha256sum -c -
+          sdk=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '35.*' | sort -V | tail -1)
+          apk=PPA-Radar-Uji-V10.9.apk
+          python3 - "$apk" <<'PY'
+          from pathlib import Path
+          import sys,struct,base64,zipfile
+          a=Path('candidate/Radar-V10.9-unsigned.apk').read_bytes()
+          block=base64.b64decode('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',validate=True)
+          cd=struct.unpack_from('<I',a,len(a)-6)[0]
+          assert a[cd:cd+4]==b'PK\x01\x02' and a[-22:-18]==b'PK\x05\x06'
+          target=Path(sys.argv[1])
+          target.write_bytes(a[:cd]+block+a[cd:-6]+struct.pack('<I',cd+len(block))+a[-2:])
+          with zipfile.ZipFile(target) as z:
+              assert z.testzip() is None
+              assert b'includeMusala' in z.read('assets/public/app.js')
+              assert b'Sertakan area musala' in z.read('assets/public/index.html')
+              html=z.read('assets/public/index.html')
+              assert b'id="musala" checked' in html and b'id="resume" autocomplete="off" checked' in html
+              assert b'id="stationary" checked' not in html and b'scopeSummary' in html
+              dex=b''.join(z.read(n) for n in z.namelist() if n.endswith('.dex'))
+              assert b'425b1cf28d4343c1825d326d102a9a01fc6b754fdffdf1cfd268c19635fadd47' in dex and b'wara-k6-include-musala-v1' in dex
+          PY
+          "$sdk/zipalign" -c -P 16 4 "$apk"
+          "$sdk/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/cert"
+          grep -Fxq 'Number of signers: 1' "$RUNNER_TEMP/cert"
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 425b1cf28d4343c1825d326d102a9a01fc6b754fdffdf1cfd268c19635fadd47' "$RUNNER_TEMP/cert"
+          info=$("$sdk/aapt" dump badging "$apk")
+          grep -F "package: name='id.ppa.radar.wara.pilot' versionCode='9' versionName='10.9'" <<<"$info"
+          if grep -q 'application-debuggable' <<<"$info"; then exit 1; fi
+          grep -F "application-label:'PPA Radar Uji'" <<<"$info"
+          "$sdk/aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest"
+          grep -F ShiftWakeReceiver "$RUNNER_TEMP/manifest"
+          grep -F android.permission.WAKE_LOCK "$RUNNER_TEMP/manifest"
+          grep -F android.permission.FOREGROUND_SERVICE_LOCATION "$RUNNER_TEMP/manifest"
+          sha256sum "$apk"
+          sudo apt-get update -qq
+          sudo apt-get install -y clamav
+          sudo systemctl stop clamav-freshclam || true
+          sudo freshclam --stdout || true
+          unzip -q "$apk" -d "$RUNNER_TEMP/check"
+          clamscan --recursive --infected --fail-if-cvd-older-than=7 --alert-exceeds-max=yes "$apk" "$RUNNER_TEMP/check"
