@@ -13,7 +13,7 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
         buildConfigField "String", "ORIGIN", "\"$origin\""
-        applicationId (productionRadar ? "id.ppa.radar.production" : "id.ppa.radar")
+        applicationId (productionRadar ? "id.ppa.radar.wara" : "id.ppa.radar")
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         manifestPlaceholders = [radarTitle: "PPA Connect Radar"]
@@ -28,7 +28,7 @@ android {
     }
     buildTypes {
         release {
-            manifestPlaceholders = [radarTitle: productionRadar ? "PPA Radar V10" : "PPA Connect Radar"]
+            manifestPlaceholders = [radarTitle: productionRadar ? "PPA Radar Wara" : "PPA Connect Radar"]
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

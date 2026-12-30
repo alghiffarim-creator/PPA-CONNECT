@@ -38,7 +38,7 @@ jobs:
           sdk=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '35.*' | sort -V | tail -1)
           "$sdk/zipalign" -c -P 16 4 "$apk"
           info=$("$sdk/aapt" dump badging "$apk")
-          grep -F "package: name='id.ppa.radar.production' versionCode='7' versionName='10.7'" <<<"$info"
+          grep -F "package: name='id.ppa.radar.wara' versionCode='7' versionName='10.7'" <<<"$info"
           if grep -q 'application-debuggable' <<<"$info"; then exit 1; fi
           sudo apt-get update -qq
           sudo apt-get install -y clamav
@@ -48,6 +48,22 @@ jobs:
           clamscan --recursive --infected --fail-if-cvd-older-than=7 --alert-exceeds-max=yes "$apk" "$RUNNER_TEMP/radar"
           sha256sum "$apk" > SHA256SUMS
           cat SHA256SUMS
+          # Public APK content digest for the offline Android v2 signer.
+          python3 - "$apk" <<'PY'
+          import hashlib, pathlib, struct, sys, zipfile
+          path = pathlib.Path(sys.argv[1])
+          apk = path.read_bytes()
+          eocd = len(apk)-22
+          assert apk[eocd:eocd+4] == b'PK\x05\x06' and apk[-2:] == b'\0\0'
+          cd = struct.unpack_from('<I', apk, eocd+16)[0]
+          assert zipfile.ZipFile(path).start_dir == cd
+          parts = []
+          for data in (apk[:cd], apk[cd:eocd], apk[eocd:]):
+              for i in range(0, len(data), 1048576):
+                  chunk = data[i:i+1048576]
+                  parts.append(hashlib.sha256(b'\xa5'+struct.pack('<I',len(chunk))+chunk).digest())
+          print("RADAR_V2_DIGEST", hashlib.sha256(b'\x5a'+struct.pack('<I',len(parts))+b''.join(parts)).hexdigest())
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: Radar-V10.7-unsigned-for-signing
