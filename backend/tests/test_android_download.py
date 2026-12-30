@@ -9,7 +9,7 @@ from app import main
 
 class AndroidDownload(unittest.TestCase):
     def test_staff_without_shift(self):
-        path = '/api/downloads/PPA-Radar-V10.7-Android.apk'
+        path = '/api/downloads/PPA-Radar-V10.8-Android.apk'
         with TestClient(app, base_url='https://testserver') as client, main.SessionLocal() as db:
             self.assertEqual(client.get(path).status_code, 401)
             password = 'TestOnlyStaff123!'
@@ -25,9 +25,9 @@ class AndroidDownload(unittest.TestCase):
                 response = client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.headers['content-type'], 'application/vnd.android.package-archive')
-                self.assertIn('attachment; filename="PPA-Radar-V10.7-Android.apk"', response.headers['content-disposition'])
+                self.assertIn('attachment; filename="PPA-Radar-V10.8-Android.apk"', response.headers['content-disposition'])
                 self.assertEqual(hashlib.sha256(response.content).hexdigest(),
-                                 '7746837f8371c1157cd0d01305cfda1e098f1cd8c31160d648d7f44115b2faf0')
+                                 'a9a9d7da67d8a72cbf2a62d29e87d6961d79e2370db744118595d65c3d46c4a8')
                 self.assertEqual(response.headers['x-checksum-sha256'], hashlib.sha256(response.content).hexdigest())
                 with patch.object(main, 'RADAR_APK_SHA256', '0'*64):
                     self.assertEqual(client.get(path).status_code, 503)
