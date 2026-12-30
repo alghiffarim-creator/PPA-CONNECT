@@ -72,6 +72,7 @@ def live_plan(response: Response, user=Depends(account_admin)):
     image = base64.b64encode((wara.ROOT / "wara-base.svg").read_bytes()).decode()
     return {"map": "data:image/svg+xml;base64," + image,
             "buildingCenters": wara.PLAN.get("buildingCenters", {}) if wara.PLAN else {},
+            "fMapGuides": wara.PLAN.get("fMapGuides", []) if wara.PLAN else [],
             "calibration": wara.PLAN["calibration"] if wara.PLAN else None,
             "localMargin": wara.PLAN["localMargin"] if wara.PLAN else None,
             "margin": wara.PLAN["margin"] if wara.PLAN else None,
