@@ -20,6 +20,8 @@ async function refresh(){
   if(state.version){
     el('build').textContent='V'+state.version
     el('android').hidden=!state.login
+    el('powerWarning').hidden=!state.restricted && !state.saving
+    el('powerWarning').textContent=state.restricted?'Android membatasi aktivitas latar belakang. Periksa pengaturan baterai.':'Hemat daya aktif. Pembaruan GPS dapat tertunda.'
     el('permissions').hidden=state.ready
     el('gpsSettings').hidden=state.deviceGps
     el('activity').hidden=!state.login
@@ -49,6 +51,7 @@ async function run(method,data){
   finally { await refresh() }
 }
 el('reload').onclick=schedule
+el('batterySetup').onclick=()=>run('settings',{gps:false})
 el('permissions').onclick=()=>run('settings',{gps:false})
 el('gpsSettings').onclick=()=>run('settings',{gps:true})
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){due=0; refresh().catch(()=>{})}})

@@ -13,12 +13,12 @@ android {
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
         buildConfigField "String", "ORIGIN", "\"$origin\""
-        applicationId (productionRadar ? "id.ppa.radar.wara" : "id.ppa.radar")
+        applicationId (productionRadar ? "id.ppa.radar.wara.pilot" : "id.ppa.radar")
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         manifestPlaceholders = [radarTitle: "PPA Connect Radar"]
-        versionCode 8
-        versionName (productionRadar ? "10.8" : "10.8-test")
+        versionCode 9
+        versionName (productionRadar ? "10.9" : "10.9-test")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -28,7 +28,7 @@ android {
     }
     buildTypes {
         release {
-            manifestPlaceholders = [radarTitle: productionRadar ? "PPA Radar Wara" : "PPA Connect Radar"]
+            manifestPlaceholders = [radarTitle: productionRadar ? "PPA Radar Uji" : "PPA Connect Radar"]
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

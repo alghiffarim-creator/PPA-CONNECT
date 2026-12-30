@@ -52,6 +52,9 @@ class RadarPlugin:Plugin(){
         state.put("server",BuildConfig.ORIGIN)
         state.put("version",BuildConfig.VERSION_NAME)
         state.put("ready",allowed(context))
+        state.put("restricted",Build.VERSION.SDK_INT>=28 &&
+            context.getSystemService(android.app.ActivityManager::class.java).isBackgroundRestricted)
+        state.put("saving",context.getSystemService(android.os.PowerManager::class.java).isPowerSaveMode)
         state.put("deviceGps",context.getSystemService(LocationManager::class.java).isProviderEnabled(LocationManager.GPS_PROVIDER))
         state.put("login",Session.api!=null)
         state.put("active",Session.service!=null)

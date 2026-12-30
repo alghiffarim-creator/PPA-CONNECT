@@ -7,7 +7,7 @@ import android.os.Build
 import java.security.MessageDigest
 
 object ReleaseIntegrity {
-    private const val PROD="id.ppa.radar.wara"
+    private const val PROD="id.ppa.radar.wara.pilot"
     private const val ORIGIN="https://ppa-connect-production.up.railway.app"
     // Public SHA-256 certificate fingerprint of the Wara standalone production signer.
     private const val SIGNER="425b1cf28d4343c1825d326d102a9a01fc6b754fdffdf1cfd268c19635fadd47"

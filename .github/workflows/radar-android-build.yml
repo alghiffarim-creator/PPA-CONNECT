@@ -1,4 +1,4 @@
-name: Radar V10.8 Android candidate
+name: Radar V10.9 Android candidate
 on:
   pull_request:
     paths:
@@ -33,12 +33,12 @@ jobs:
       - name: Check package and scan candidate
         run: |
           set -euo pipefail
-          apk=Radar-V10.8-unsigned.apk
+          apk=Radar-V10.9-unsigned.apk
           cp mobile/android/app/build/outputs/apk/release/app-release-unsigned.apk "$apk"
           sdk=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '35.*' | sort -V | tail -1)
           "$sdk/zipalign" -c -P 16 4 "$apk"
           info=$("$sdk/aapt" dump badging "$apk")
-          grep -F "package: name='id.ppa.radar.wara' versionCode='8' versionName='10.8'" <<<"$info"
+          grep -F "package: name='id.ppa.radar.wara.pilot' versionCode='9' versionName='10.9'" <<<"$info"
           if grep -q 'application-debuggable' <<<"$info"; then exit 1; fi
           sudo apt-get update -qq
           sudo apt-get install -y clamav
@@ -66,8 +66,8 @@ jobs:
           PY
       - uses: actions/upload-artifact@v4
         with:
-          name: Radar-V10.8-unsigned-for-signing
+          name: Radar-V10.9-unsigned-for-signing
           path: |
-            Radar-V10.8-unsigned.apk
+            Radar-V10.9-unsigned.apk
             SHA256SUMS
           if-no-files-found: error
