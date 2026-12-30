@@ -34,7 +34,7 @@ private fun List<P>.relation(p:P,r:Double):Int {
 data class Reading(val position:JSONObject?=null,val outside:Boolean=false)
 
 // Same NE axes, triangle inverse, directional seam bound and dual privacy checks as wara.py.
-class Fence(private val plan:JSONObject) {
+class Fence(private val plan:JSONObject, private val includeMusala:Boolean=false) {
     private val projection=plan.getJSONObject("projection")
     private val origin=projection.getJSONArray("referenceLatLon").point()
     private val scale=projection.getJSONArray("metresPerDegreeLatLon").point()
@@ -88,7 +88,8 @@ class Fence(private val plan:JSONObject) {
             ceil(it.getDouble(2))-max(0.0,(global.project(it.point())-p).length()-16)/10
         })
         val r=hypot(accuracy,margin)
-        fun safe(m:List<P>)=zones.all{it.map(m::project).relation(p,r)==-1}
+        val excluded=if(includeMusala && zones.size==1) emptyList() else zones
+        fun safe(m:List<P>)=excluded.all{it.map(m::project).relation(p,r)==-1}
         val side=boundary.map(global::project).relation(p,r)
         if(side!=1) return Reading(outside=side<0)
         if(!safe(global)) return Reading()
@@ -98,7 +99,7 @@ class Fence(private val plan:JSONObject) {
                 if(boundary.map(m::project).relation(p,r)!=1 || !safe(m)) return Reading()
             } else {
                 val disk=r/plan.getDouble("minScale")
-                if(zones.any{it.relation(xy,disk)!=-1}) return Reading()
+                if(excluded.any{it.relation(xy,disk)!=-1}) return Reading()
                 if(boundary.relation(xy,disk)!=1 && !seam(xy,p,r)) return Reading()
             }
         }

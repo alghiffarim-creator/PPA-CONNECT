@@ -37,6 +37,7 @@ class Presence:
     until: float = 0
     updated: float = field(default_factory=monotonic)
     needs_reset: bool = False
+    include_musala: bool = False
 
 
 # One current share per assignment. Never persist a sample or a trail.
@@ -147,7 +148,8 @@ def availability(response: Response, shift=Depends(my_shift)):
     now = radar.site_now()
     if wara.LIVE:
         seconds = window(shift, now)
-        return {"protocol": 10, "plan": wara.PLAN if seconds else None, "shift": shift.id, "end": shift.end,
+        return {"protocol": 10, "musala_policy": wara.MUSALA_OPT_IN if seconds and wara.can_include_musala() else None,
+                "plan": wara.PLAN if seconds else None, "shift": shift.id, "end": shift.end,
                 "seconds": seconds, "status": shift_status(shift, now)}
     config = site_projection.calibration
     zones = [asdict(z) for z in config.zones] if config and window(shift, now) else []
@@ -211,13 +213,15 @@ async def start(data: Begin, db=Depends(db_session), unlocked=Depends(current_us
     seconds = check_window(data, shift, now)
     delay = min(seconds, TTL)
     session = decode_token(creds.credentials)["sid"]
+    include_musala = wara.LIVE and data.accepted_policy == wara.MUSALA_OPT_IN and wara.can_include_musala()
     if wara.LIVE:
         if (not data.precise or not wara.PLAN or data.version != wara.PLAN["version"]
-                or data.scope != wara.PLAN["scope"] or data.accepted_policy != wara.PLAN["policy"]):
+                or data.scope != wara.PLAN["scope"] or (not include_musala and data.accepted_policy != wara.PLAN["policy"])):
             raise HTTPException(403, "Peta Wara berubah atau belum tersedia.")
     elif data.precise and not site_projection.calibration:
         raise HTTPException(403, "Zona kerja belum terverifikasi.")
-    record = Presence(session, secrets.token_hex(16), monotonic() + delay, precise=data.precise, stationary=data.stationary)
+    record = Presence(session, secrets.token_hex(16), monotonic() + delay, precise=data.precise, stationary=data.stationary,
+                      include_musala=include_musala)
     timing = {}
     if wara.LIVE:
         duration = seconds
@@ -253,7 +257,8 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         if wara.LIVE and old.precise and sample is None:
             # Withdrawal with no location. Discard any previous fix and restart confirmation.
             store(key, Presence(session, data.key, now + delay, data.sequence, True,
-                                sampled=old.sampled, unavailable=data.unavailable, stationary=old.stationary, until=old.until), delay)
+                                sampled=old.sampled, unavailable=data.unavailable, stationary=old.stationary, until=old.until,
+                                include_musala=old.include_musala), delay)
             return {"seconds": seconds, "visible": False}
         if old.precise != (sample is not None):
             raise HTTPException(403, "Mode berbagi berbeda.")
@@ -262,6 +267,10 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
             age = time() - sampled / 1000
             project = wara.approved_point if wara.LIVE else site_projection.approved_point
             point = project(sample.east, sample.north, sample.accuracy)
+            in_musala_range = False
+            if wara.LIVE and old.include_musala and point is None:
+                point = wara.approved_point(sample.east, sample.north, sample.accuracy, include_musala=True)
+                in_musala_range = point is not None
             if wara.LIVE and point and sampled > old.sampled and age > 10:
                 # Drop a delayed fix without revoking the consenting session. Never
                 # extend its deadline. Require a coordinate-free resync before GPS.
@@ -280,9 +289,10 @@ async def inside(data: Update, shift=Depends(my_shift), creds=Depends(session_cr
         if wara.LIVE and (now-first < 10 or sampled-first_sample < 10000):
             point = None
         record = Presence(session, data.key, now + delay, data.sequence, old.precise,
-                          point, sampled, first, first_sample, stationary=old.stationary, until=old.until)
+                          point, sampled, first, first_sample, stationary=old.stationary, until=old.until,
+                                include_musala=old.include_musala)
         prompt = None
-        if wara.LIVE and point and not old.stationary and point["accuracy"] <= 5:
+        if wara.LIVE and point and not in_musala_range and not old.stationary and point["accuracy"] <= 5:
             ep = old.episode
             # Keep only the current episode in the expiring share, never a trail.
             if not ep or sampled-old.sampled > TTL*1000:
