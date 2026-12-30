@@ -103,6 +103,7 @@ class RadarPlugin:Plugin(){
                 check(activity.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && Session.api!=null)
                 check(allowed(context))
                 context.startForegroundService(Intent(context,RadarService::class.java)
+                    .putExtra("includeMusala",call.getBoolean("includeMusala",false)==true)
                     .putExtra("autoResume",call.getBoolean("autoResume",false)==true)
                     .putExtra("stationary",call.getBoolean("stationary",false)==true))
                 call.resolve()

@@ -184,9 +184,9 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
     </div></header>
     {plan.fMapGuides?.length === 9 && <FStudy plan={plan}/>}
-    <details className="radius-roster"><summary>{active.length} berbagi · {visible.length} pin terlihat · Musala privat · Info GPS</summary>
+    <details className="radius-roster"><summary>{active.length} berbagi · {visible.length} pin terlihat · Info GPS</summary>
 
-      <p>{enabled ? 'Cincin kuning menandai estimasi di atas ±5 m. Di atas ±15 m, estimasi tergolong luas. Garis menunjukkan jangkauan GPS beserta margin denah. Pin disembunyikan bila jangkauan menyentuh pagar atau musala.' : 'Konfigurasi zona belum tersedia.'}</p>
+      <p>{enabled ? 'Cincin kuning menandai estimasi di atas ±5 m. Di atas ±15 m, estimasi tergolong luas. Garis menunjukkan jangkauan GPS beserta margin denah. Pin disembunyikan bila jangkauan menyentuh pagar. Area musala hanya terlihat jika pengguna menyertakannya saat mulai berbagi.' : 'Konfigurasi zona belum tersedia.'}</p>
       <div className="wara-legend" aria-label="Status berbagi">
         <span>Live</span><span>Estimasi</span><span>Koneksi terputus</span><span>Offline</span><span>Berbagi dihentikan</span>
         

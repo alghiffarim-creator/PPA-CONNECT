@@ -95,12 +95,12 @@ el('login').onsubmit=async event=>{
 }
 el('start').onclick=async()=>{
   el('start').disabled=true
-  await run('start',{consent:true,stationary:el('stationary').checked,autoResume:el('resume').checked})
-  el('resume').checked=false
+  await run('start',{consent:true,includeMusala:el('musala').checked,stationary:el('stationary').checked,autoResume:el('resume').checked})
+  el('musala').checked=el('resume').checked=false
   el('start').disabled=false
 }
 el('stop').onclick=()=>run('stop')
-el('logout').onclick=()=>{el('stationary').checked=el('resume').checked=false;el('schedule').textContent='Memeriksa jadwal…';run('logout')}
+el('logout').onclick=()=>{el('stationary').checked=el('musala').checked=el('resume').checked=false;el('schedule').textContent='Memeriksa jadwal…';run('logout')}
 el('question').onclick=e=>{
   if(e.target.tagName==='BUTTON') run('reply',{answer:e.target.dataset.answer||e.target.textContent})
 }

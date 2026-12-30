@@ -94,25 +94,30 @@ class RadarService:Service(){
             Session.network="Memeriksa"
             Session.message="Memeriksa shift…"
             startForeground(10,notification())
-            io.execute {begin(intent.getBooleanExtra("stationary",false),intent.getBooleanExtra("autoResume",false))}
+            io.execute {begin(intent.getBooleanExtra("stationary",false),intent.getBooleanExtra("autoResume",false),intent.getBooleanExtra("includeMusala",false))}
         } catch(e:Exception){finish("Izin lokasi atau notifikasi tidak tersedia.")}
         return START_NOT_STICKY
     }
 
-    private fun begin(stationary:Boolean,autoResume:Boolean){
+    private fun begin(stationary:Boolean,autoResume:Boolean,includeMusala:Boolean){
         try {
             val info=api.request(RADIUS)
             if(info.optDouble("seconds",0.0)<=0.0) return finish(info.optString("status","Belum ada shift hari ini"))
             check(info.getInt("protocol")==10)
             val plan=info.getJSONObject("plan")
-            fence=Fence(plan)
+            val policy=if(includeMusala) {
+                if(info.optString("musala_policy")!="wara-k6-include-musala-v1")
+                    return finish("Pilihan area musala belum tersedia. Mulai ulang tanpa pilihan ini.")
+                info.getString("musala_policy")
+            } else plan.getString("policy")
+            fence=Fence(plan,includeMusala)
             projection=plan.getJSONObject("projection")
             shift=info.getInt("shift")
             if(ended) return
             val sent=now()
             val start=api.request("$RADIUS/start",JSONObject().put("shift",shift).put("precise",true)
                 .put("stationary",stationary).put("auto_resume",autoResume).put("scope",plan.getString("scope"))
-                .put("version",plan.getString("version")).put("accepted_policy",plan.getString("policy")))
+                .put("version",plan.getString("version")).put("accepted_policy",policy))
             key=start.getString("key")
             if(ended) return
             if(autoResume && start.has("resume_in")){

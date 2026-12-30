@@ -147,9 +147,19 @@ def seam_inside(x, y, north, east, r):
     return True
 
 
-def approved_point(east, north, accuracy):
+MUSALA_OPT_IN = "wara-k6-include-musala-v1"
+
+
+def can_include_musala():
+    # Only this known footprint can be opted into. Future zones fail closed.
+    return bool(PLAN and PLAN["policy"] == "wara-k6-musala" and
+                PLAN["privateAreas"] == [[[296,146],[360,146],[360,215],[296,215]]])
+
+
+def approved_point(east, north, accuracy, *, include_musala=False):
     if not PLAN or not (math.isfinite(accuracy) and 0 < accuracy and abs(east)<500 and abs(north)<500):
         return None
+    zones = [] if include_musala and can_include_musala() else PLAN["privateAreas"]
     x, y, model = project_fix(north, east)
     margin = PLAN["localMargin"] if model == "local" else margin_at(north,east)
     r = math.hypot(accuracy,margin)
@@ -165,7 +175,7 @@ def approved_point(east, north, accuracy):
         def safe(ring, expected):
             projected = [(a*i+c*j+n, b*i+d*j+e) for i,j in ring]
             return ring_relation(north,east,projected,r) == expected
-        if not safe(PLAN["fence"],1) or not all(safe(z,-1) for z in PLAN["privateAreas"]):
+        if not safe(PLAN["fence"],1) or not all(safe(z,-1) for z in zones):
             return None
         scale = r/(a*d-b*c)
         axes = [[d*scale,-b*scale],[-c*scale,a*scale]]
@@ -175,10 +185,10 @@ def approved_point(east, north, accuracy):
         if (ring_relation(x, y, PLAN["fence"], radius_pt) != 1 and
                 not (PLAN.get("seamBounds") == "directional-v9" and seam_inside(x,y,north,east,r))):
             return None
-        if any(ring_relation(x, y, z, radius_pt) != -1 for z in PLAN["privateAreas"]):
+        if any(ring_relation(x, y, z, radius_pt) != -1 for z in zones):
             return None
     # Keep the original privacy envelope when the two estimates differ.
-    if any(relation(north,east,z,r) != -1 for z in PLAN["privateAreas"]):
+    if any(relation(north,east,z,r) != -1 for z in zones):
         return None
     label = "Lokal" if model == "local" else "Global"
     return dict(x=round(x,2), y=round(y,2), accuracy=math.ceil(accuracy),

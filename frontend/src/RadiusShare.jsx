@@ -3,12 +3,14 @@ import {MapPin} from 'lucide-react';
 
 import {indoorFilter} from './waraGeometry';
 
+const fullPolicy = 'wara-k6-include-musala-v1';
 const endpoint = '/api/field/me/radius';
 
 export function RadiusShare({auth, home, userId, onSharing}) {
   const storageKey = 'wara.web.10.2.' + userId;
   function save(run) {
     if (!run?.key) return;
+    if (run.includeMusala) { forget(); return; }
     // Same-tab reload only. Never persist coordinates or authentication credentials.
     const {shift, version, key, sequence, expires} = run;
     try { sessionStorage.setItem(storageKey, JSON.stringify({shift, version, key, sequence, expires})); } catch {}
@@ -22,6 +24,7 @@ export function RadiusShare({auth, home, userId, onSharing}) {
   const [message, setMessage] = useState('');
   const [sharing, setSharing] = useState(false);
   const [stationary, setStationary] = useState(false);
+  const [include,setInclude] = useState(false);
   const [sound, setSound] = useState(false);
   const [prompt, setPrompt] = useState(null);
   const session = useRef(null);
@@ -58,6 +61,7 @@ export function RadiusShare({auth, home, userId, onSharing}) {
     clearTimeout(run.timeout);
     if (run.watch != null) navigator.geolocation.clearWatch(run.watch);
     if (run.key) run.send('stop', {key: run.key}).catch(() => {});
+    setInclude(false);
     setSharing(false);
     setMessage(reason);
     setNotice(true);
@@ -82,6 +86,7 @@ export function RadiusShare({auth, home, userId, onSharing}) {
       try {
         const data = await reader.current(endpoint);
         if (closed || run !== session.current) return;
+        if (!data.seconds || data.musala_policy !== fullPolicy) setInclude(false);
         setInfo(data);
         if (run && !matches(data, run)) stop('Shift dijeda atau selesai.');
         if (!run && saved && !document.hidden) {
@@ -124,7 +129,7 @@ export function RadiusShare({auth, home, userId, onSharing}) {
 
   function matches(data, run) {
     return data.seconds > 0 && data.shift === run.shift && data.plan?.version === run.version &&
-      data.plan.policy === 'wara-k6-musala' && data.plan.scope === 'compound-v2';
+      (!run.includeMusala || data.musala_policy === fullPolicy) && data.plan.policy === 'wara-k6-musala' && data.plan.scope === 'compound-v2';
   }
 
   async function start(previous, data = info) {
@@ -133,8 +138,9 @@ export function RadiusShare({auth, home, userId, onSharing}) {
       setMessage('Peta berubah. Muat ulang halaman sebelum berbagi.');
       return;
     }
+    const includeMusala = !previous && include && data.musala_policy === fullPolicy;
     if (plan?.scope !== 'compound-v2' || !previous && !window.confirm(
-      'Sesi web menggantikan sesi aplikasi. Bagikan perkiraan posisi GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. Hanya musala yang dikecualikan. Lokasi di hunian, klinik dan tempat istirahat dapat terlihat saat berbagi. Penghitung diam dapat aktif di sana. Pin kembali setelah dua bacaan aman. GPS kurang akurat dapat ditampilkan sebagai estimasi yang diperhalus. Keluar pagar mengakhiri sesi. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Jika browser mengizinkan, GPS tetap dibagikan saat tab tersembunyi. Jika dijeda, GPS tersambung otomatis saat tab ini aktif atau dimuat ulang selama sesi dan shift masih berlaku.'
+      'Sesi web menggantikan sesi aplikasi. Bagikan perkiraan posisi GPS dan profil kepada admin radar Wara selama shift di dalam pagar Mess Wara? Admin melihat status sesi meski pin disembunyikan. ' + (includeMusala ? 'Posisi di area musala juga terlihat oleh admin selama sesi ini.' : 'Area musala tetap dikecualikan.') + ' Lokasi di hunian, klinik dan tempat istirahat dapat terlihat saat berbagi. Penghitung diam dapat aktif di sana. Pin kembali setelah dua bacaan aman. GPS kurang akurat dapat ditampilkan sebagai estimasi yang diperhalus. Keluar pagar mengakhiri sesi. Hanya posisi terakhir hingga 45 detik. Berbagi tetap berjalan saat membuka Chat atau menu lain di PPA Connect. Tekan Hentikan berbagi untuk berhenti. Jika browser mengizinkan, GPS tetap dibagikan saat tab tersembunyi. Jika dijeda, GPS tersambung otomatis saat tab ini aktif atau dimuat ulang selama sesi dan shift masih berlaku.'
     )) return;
     if (session.current || document.hidden || !data?.seconds) return;
     if (!navigator.geolocation || !window.isSecureContext) {
@@ -142,8 +148,8 @@ export function RadiusShare({auth, home, userId, onSharing}) {
       return;
     }
     const shift = data.shift;
-    let filter = indoorFilter(plan);
-    const run = {shift, version: plan.version, sequence: previous?.sequence ?? 0, last: -Infinity,
+    let filter = indoorFilter(plan,includeMusala);
+    const run = {shift, includeMusala, version: plan.version, sequence: previous?.sequence ?? 0, last: -Infinity,
       epoch: 0, delay: 2000, updated: Date.now(), disconnect, reconnect,
       send: (action, fields) => reader.current(endpoint + '/' + action, {
         method: 'POST', keepalive: action === 'stop',
@@ -153,6 +159,7 @@ export function RadiusShare({auth, home, userId, onSharing}) {
     }
     session.current = run;
     setNotice(false);
+    setInclude(false);
     setSharing(true);
     setMessage('Memeriksa shift dan izin lokasi…');
     function limit(seconds, sent) {
@@ -177,7 +184,7 @@ export function RadiusShare({auth, home, userId, onSharing}) {
       run.watch = run.retry = null;
       run.pending = run.visible = run.masked = false;
       run.last = -Infinity;
-      filter = indoorFilter(plan);
+      filter = indoorFilter(plan,includeMusala);
       setPrompt(null);
     }
     function disconnect(error) {
@@ -324,7 +331,7 @@ export function RadiusShare({auth, home, userId, onSharing}) {
     try {
       const sent = Date.now();
       watchdog();
-      const result = await run.send('start', {stationary,accepted_policy:plan.policy,precise:true,version:plan.version,scope:plan.scope});
+      const result = await run.send('start', {stationary,accepted_policy:includeMusala ? fullPolicy : plan.policy,precise:true,version:plan.version,scope:plan.scope});
       if (session.current !== run) return run.send('stop',{key:result.key}).catch(()=>{});
       run.key = result.key;
       beginWatch(result.seconds, sent);
@@ -346,7 +353,7 @@ export function RadiusShare({auth, home, userId, onSharing}) {
 
   if (sharing || notice) return <section className="location-strip" aria-label="Berbagi lokasi Wara">
     <MapPin size={17} aria-hidden="true"/>
-    <span role="status">{sharing ? 'GPS Wara V10.2 · Web · ' : ''}{message}</span>
+    <span role="status">{sharing ? (session.current?.includeMusala ? 'GPS Wara · Musala disertakan · ' : 'GPS Wara · Web · ') : ''}{message}</span>
     {sharing && prompt && <div className="wara-question" role="alert"><strong>Admin · {prompt.reason}</strong>
       {['Sedang bekerja','Bekerja di tempat','Istirahat','Perlu bantuan'].map(a=>
         <button key={a} className="secondary" onClick={()=>reply(a)}>{a==='Istirahat'?'Istirahat dan berhenti berbagi':a}</button>)}</div>}
@@ -356,8 +363,12 @@ export function RadiusShare({auth, home, userId, onSharing}) {
   if (!home || !info?.shift) return null;
   return <section className="radius-share location-start">
     <div><strong><MapPin size={17}/> Mess Wara · {info.status} · sampai {info.end} WITA</strong>
-      <p>Radar V10.2 · Berpindah tab tidak mengakhiri sesi. Browser bisa menjeda GPS. Saat tab ini aktif kembali, GPS tersambung otomatis jika sesi masih berlaku. Agar tetap aktif saat layar terkunci, mulai dari aplikasi PPA Radar V10 yang terpasang di HP. Jangan mulai lagi di browser karena sesi web akan menggantikan sesi aplikasi. GPS kurang akurat bisa tampil sebagai estimasi.  Cakupan seluruh kompleks di dalam pagar Mess Wara. Hanya musala yang dikecualikan. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin disembunyikan saat batas belum pasti atau jangkauan GPS menyentuh musala. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat jeda atau akhir shift. Jika tab ditutup sepenuhnya, mulai lagi dari Beranda.</p>
+      <p>Radar V10.2 · Berpindah tab tidak mengakhiri sesi. Browser bisa menjeda GPS. Saat tab ini aktif kembali, GPS tersambung otomatis jika sesi masih berlaku. Agar tetap aktif saat layar terkunci, mulai dari aplikasi PPA Radar V10 yang terpasang di HP. Jangan mulai lagi di browser karena sesi web akan menggantikan sesi aplikasi. GPS kurang akurat bisa tampil sebagai estimasi.  Cakupan seluruh kompleks di dalam pagar Mess Wara. Musala dikecualikan kecuali Anda memilih untuk menyertakannya. Saat berbagi, posisi di hunian, klinik, dan tempat istirahat juga bisa terlihat. Pin disembunyikan saat batas belum pasti atau jangkauan GPS menyentuh area yang dikecualikan. Admin radar melihat foto profil dan titik terakhir selama maksimal 45 detik. Berbagi berlanjut di Chat dan menu lain. Sesi berhenti saat jeda atau akhir shift. Jika tab ditutup sepenuhnya, mulai lagi dari Beranda.</p>
       <p>Setelah 20 menit tanpa perpindahan terukur, admin dapat meminta konfirmasi selama tab aktif.</p>
+      {info.seconds > 0 && info.musala_policy === fullPolicy && <label>
+        <input type="checkbox" autoComplete="off" checked={include} onChange={e=>setInclude(e.target.checked)}/>
+        {' '}Sertakan area musala untuk sesi ini. Admin dapat melihat posisi Anda di sana. Setelah memuat ulang, mulai sesi baru.
+      </label>}
       <label><input type="checkbox" checked={stationary} onChange={e=>setStationary(e.target.checked)}/> Tugas stasioner · tanpa hitungan diam</label>
       <label><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)}/> Izinkan nada konfirmasi di tab ini</label>
       <strong role="status">{message || (info.seconds > 0 && !info.plan ? 'Zona belum tersedia.' : '')}</strong>
