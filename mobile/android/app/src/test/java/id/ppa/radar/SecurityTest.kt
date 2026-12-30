@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SecurityTest {
-    private val id="id.ppa.radar.wara"
+    private val id="id.ppa.radar.wara.pilot"
     private val origin="https://ppa-connect-production.up.railway.app"
     private val signer="425b1cf28d4343c1825d326d102a9a01fc6b754fdffdf1cfd268c19635fadd47"
 

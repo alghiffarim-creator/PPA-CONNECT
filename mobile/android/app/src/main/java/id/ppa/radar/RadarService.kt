@@ -47,8 +47,46 @@ class RadarService:Service(){
     private var finalEnd=0L
     @Volatile private var onBreak=false
     private val retry=RetryWindow()
+    private val noticeCheck=NoticeCheck()
+    private val lunchWake by lazy { ShiftWake(this) }
+
+    // A wake hint may recheck an existing session only. It cannot start a new share.
+    fun wakeForLunch(){
+        if(ended) return
+        val lease=briefWake(this)
+        runCatching {
+            io.execute {
+                try {
+                    if(!ended && resumeAt>0L && now()>=resumeAt) guarded { tick() }
+                } finally { lease?.releaseSafely() }
+            }
+        }.onFailure { lease?.releaseSafely() }
+    }
+
+    override fun onTaskRemoved(rootIntent:Intent?){
+        super.onTaskRemoved(rootIntent)
+        // Keep this user-started foreground service and its single GPS subscription.
+        if(!ended) runCatching { io.execute { if(key.isNotEmpty()) guarded { tick() } } }
+    }
     private val providerRetry=RetryWindow()
     private var reconnect=false
+    private var refreshed=false
+    private var waitingForNetwork=false
+    private var watching=false
+    private val networkEvents=object:ConnectivityManager.NetworkCallback(){
+        override fun onCapabilitiesChanged(network:android.net.Network,caps:NetworkCapabilities){
+            if(ended || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+            runCatching {
+                io.execute {
+                    if(!ended && retryOnNetwork(reconnect,network==connectivity.activeNetwork,waitingForNetwork)){
+                        waitingForNetwork=false
+                        retry.clear()
+                        guarded { tick() }
+                    }
+                }
+            }
+        }
+    }
     private var freshAfter=0L
     private var gpsOff=false
     private var interval=0L
@@ -93,7 +131,10 @@ class RadarService:Service(){
             Session.gps="Menunggu"
             Session.network="Memeriksa"
             Session.message="Memeriksa shift…"
-            startForeground(10,notification())
+            if(Build.VERSION.SDK_INT>=29)
+                startForeground(10,notification(),android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            else startForeground(10,notification())
+            watching=runCatching { connectivity.registerDefaultNetworkCallback(networkEvents) }.isSuccess
             io.execute {begin(intent.getBooleanExtra("stationary",false),intent.getBooleanExtra("autoResume",false),intent.getBooleanExtra("includeMusala",false))}
         } catch(e:Exception){finish("Izin lokasi atau notifikasi tidak tersedia.")}
         return START_NOT_STICKY
@@ -124,6 +165,7 @@ class RadarService:Service(){
                 // Count from receipt for resumption, from request for stopping.
                 resumeAt=now()+(start.getDouble("resume_in")*1000).toLong()+1000
                 finalEnd=sent+(start.getDouble("end_in")*1000).toLong()
+                if(!ended && resumeAt < finalEnd) lunchWake.schedule(resumeAt)
             }
             limit(sent,start)
             Session.network="Terhubung"
@@ -185,6 +227,7 @@ class RadarService:Service(){
         if(!onBreak){
             onBreak=true
             releaseGps()
+            Session.last=0
             Session.prompt=null
             Session.gps="Nonaktif"
             Session.message="Istirahat · GPS dijeda sampai 13.00 WITA"
@@ -193,6 +236,7 @@ class RadarService:Service(){
         if(state==ShiftPhase.PAUSE) return true
         deadline=finalEnd
         resumeAt=0
+        lunchWake.cancel()
         reconnect=true
         retry.clear()
         Session.message="Memeriksa kembali shift dan sesi…"
@@ -215,13 +259,23 @@ class RadarService:Service(){
         val listener=object:LocationCallback(){
             override fun onLocationResult(result:LocationResult){
                 val fix=result.lastLocation ?: return
-                if(!ended) io.execute {if(callback===this) guarded {sample(fix)}}
+                if(!ended && callback===this) {
+                    // Hold only for this asynchronous handoff and upload, never between fixes.
+                    val lease=briefWake(this@RadarService)
+                    runCatching {
+                        io.execute {
+                            try { if(callback===this) guarded {sample(fix)} }
+                            finally { lease?.releaseSafely() }
+                        }
+                    }.onFailure { lease?.releaseSafely() }
+                }
             }
         }
         callback=listener
         lastProviderContact=now()
         val req=LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY,seconds*1000)
             .setMaxUpdateAgeMillis(0).setMinUpdateIntervalMillis(seconds*1000)
+            .setWaitForAccurateLocation(false).setMaxUpdateDelayMillis(0)
             .setDurationMillis(maxOf(1,deadline-now())).build()
         fused.requestLocationUpdates(req,listener,main.looper)
             .addOnFailureListener { error ->
@@ -248,10 +302,21 @@ class RadarService:Service(){
     private fun guarded(block:()->Unit){
         try {
             if(!active()) return
-            if(now()-lastSignal>5000 && notifications.activeNotifications.none{it.id==10})
-                return finish("Notifikasi ditutup.")
+            if(now()-lastSignal>5000){
+                // A transient empty system list is not proof of dismissal.
+                // The explicit stop/delete intent and revoked permissions still stop immediately.
+                when(noticeCheck.check(now(),notifications.activeNotifications.any{it.id==10})){
+                    NoticeState.STOP -> return finish("Notifikasi tidak tersedia. Berbagi dihentikan.")
+                    NoticeState.WAIT -> return
+                    NoticeState.OK -> Unit
+                }
+            }
             if(now()<retry.next) return
-            if(BuildConfig.ORIGIN!="https://localhost:8443" && !online()) return disconnected()
+            if(BuildConfig.ORIGIN!="https://localhost:8443" && !online()){
+                waitingForNetwork=true
+                return disconnected()
+            }
+            waitingForNetwork=false
             val enabled=gps()
             if(!enabled && !gpsOff && !onBreak && !reconnect) return disableGps()
             if(reconnect || (gpsOff && enabled) || now()-lastSignal>=44000){
@@ -295,7 +360,13 @@ class RadarService:Service(){
         if(changed) runCatching {notifications.notify(10,notification())}
     }
     private fun tick(){
-        if(now()-lastSignal>(interval.coerceAtLeast(12)+6)*1000){
+        val silence=now()-lastSignal
+        if(callback!=null && refreshDue(interval,silence,refreshed)){
+            refreshed=true
+            freshAfter=now()
+            subscribe(interval,true)
+        }
+        if(silence>missingFixMs(interval)){
             Session.gps="Belum tersedia"
             previous=null
             lastMotion=null
@@ -333,6 +404,7 @@ class RadarService:Service(){
         if(!gps() || !fix.hasAccuracy() ||
             !freshFix(now(),stamp,freshAfter,System.currentTimeMillis()-fix.time,fix.accuracy)) return
         lastProviderContact=now()
+        refreshed=false
         providerRetry.clear()
         freshAfter=stamp
         Session.gps="±${ceil(fix.accuracy.toDouble()).toInt()} m"
@@ -350,7 +422,7 @@ class RadarService:Service(){
         if(ended || reconnect || onBreak) return
         val low=getSystemService(PowerManager::class.java).isPowerSaveMode ||
             getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) in 0..20
-        subscribe(intervalSeconds(still,low))
+        subscribe(requestSeconds(still,low))
     }
     private fun fields()=JSONObject().put("shift",shift).put("key",key)
     private fun send(position:JSONObject?,unavailable:Boolean){
@@ -408,6 +480,8 @@ class RadarService:Service(){
         ended=true
         main.post {
             main.removeCallbacks(endShift)
+            if(watching) runCatching { connectivity.unregisterNetworkCallback(networkEvents) }
+            lunchWake.cancel()
             releaseGps()
             Session.service=null
             Session.prompt=null

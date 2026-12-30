@@ -24,6 +24,7 @@
 
         </activity>
 
+        <receiver android:name=".ShiftWakeReceiver" android:exported="false" />
         <service android:name=".RadarService" android:exported="false" android:stopWithTask="false" android:foregroundServiceType="location" />
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -36,6 +37,7 @@
         </provider>
     </application>
 
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <!-- Permissions -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
