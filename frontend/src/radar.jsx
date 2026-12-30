@@ -1,6 +1,7 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {CalendarPlus, RefreshCw, MapPinOff} from 'lucide-react';
 import './radar.css';
+import {FReference, FStudy} from './FStudy';
 
 import {centroid,local,fromLocal} from './waraGeometry';
 
@@ -177,11 +178,12 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
     placed.push([x+dx,y]);offsets.set(p.id,dx);
   });
   return <section className="radar-map">
-    <header><strong>Mess Adaro Wara · V10.2</strong><div>
+    <header><strong>Mess Adaro Wara</strong><div>
       <button disabled={zoom === 1} onClick={() => setZoom(zoom - .5)} aria-label="Perkecil">−</button>
       <button disabled={zoom === 3} onClick={() => setZoom(zoom + .5)} aria-label="Perbesar">+</button>
       <button onClick={() => {setZoom(1); viewport.current.scrollTo(0, 0);}}>Reset</button>
     </div></header>
+    {plan.fMapGuides?.length === 9 && <FStudy plan={plan}/>}
     <details className="radius-roster"><summary>{active.length} berbagi · {visible.length} pin terlihat · Musala privat · Info GPS</summary>
 
       <p>{enabled ? 'Cincin kuning menandai estimasi di atas ±5 m. Di atas ±15 m, estimasi tergolong luas. Garis menunjukkan jangkauan GPS beserta margin denah. Pin disembunyikan bila jangkauan menyentuh pagar atau musala.' : 'Konfigurasi zona belum tersedia.'}</p>
@@ -211,6 +213,7 @@ function MapPanel({plan, people, sent, enabled, selected, select, auth, reload, 
                 fill={tone} fillOpacity={p.id===selected ? .19 : .09} stroke={tone} strokeDasharray={p.id===selected?'none':'6 4'} strokeWidth="2"/>;
             })}
           </g>
+          {plan.fMapGuides?.length === 9 && <FReference points={plan.fMapGuides} labels={zoom >= 2}/>}
           {visible.map(p=>offsets.get(p.id)!==0 && <line key={p.id} x1={p.position.x} y1={p.position.y} x2={p.position.x+offsets.get(p.id)/scale} y2={p.position.y} stroke="#213b55" strokeWidth="2"/>)}
           <circle cx={cx} cy={cy} r="6" stroke="white" strokeWidth="2" fill="#ea681f"/>
         </svg>

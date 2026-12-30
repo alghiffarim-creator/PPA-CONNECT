@@ -216,3 +216,19 @@ if PLAN and os.getenv("PPA_WARA_F_CENTER"):
         logging.getLogger("uvicorn.error").info("Wara F reference loaded")
     else:
         logging.getLogger("uvicorn.error").warning("Wara F reference rejected")
+
+
+def f_map_guides():
+    """Schematic points on the existing Wara plan, never calibration inputs."""
+    return [
+        {"id": f"F{i}", "x": x, "y": y, "estimated": True}
+        for i, (x, y) in enumerate([
+            (536, 159), (574, 159), (574, 284), (536, 284),
+            (555, 159), (574, 221.5), (555, 221.5), (536, 221.5), (555, 284),
+        ], 1)
+    ]
+
+
+# Display metadata only. Keep the accepted K6 projection, version and consent intact.
+if PLAN:
+    PLAN["fMapGuides"] = f_map_guides()
