@@ -33,3 +33,5 @@ dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-top:1px solid #dce9e
 summary{font-weight:650;color:#006654}
 #consent label{padding:10px;background:#fff;border-radius:12px;font-size:15px}
 button{min-height:46px}
+
+#scopeSummary{font-weight:650;color:#074e43;background:#def3ed;border-left:4px solid #00735b;border-radius:8px;padding:10px 12px;margin:12px 0 4px}

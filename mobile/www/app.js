@@ -78,6 +78,9 @@ el('login').onsubmit=async event=>{
   for(const id of ['email','password','otp']) el(id).readOnly=true
   try {
     await radar.login(data)
+    el('stationary').checked=false
+    el('musala').checked=el('resume').checked=true
+    showScope()
     challenge(false)
     el('password').value=''
   } catch(e){
@@ -93,14 +96,20 @@ el('login').onsubmit=async event=>{
   }
   await refresh()
 }
+function showScope(){
+  const area=el('musala').checked ? 'Termasuk area musala' : 'Tanpa area musala'
+  const resume=el('resume').checked ? 'Lanjut otomatis pukul 13.00 WITA jika shift masih aktif dan HP mengizinkan.' : 'Tidak lanjut otomatis setelah jeda.'
+  el('scopeSummary').textContent=area+'. '+resume
+}
+el('musala').onchange=el('resume').onchange=showScope
+showScope()
 el('start').onclick=async()=>{
   el('start').disabled=true
   await run('start',{consent:true,includeMusala:el('musala').checked,stationary:el('stationary').checked,autoResume:el('resume').checked})
-  el('musala').checked=el('resume').checked=false
   el('start').disabled=false
 }
 el('stop').onclick=()=>run('stop')
-el('logout').onclick=()=>{el('stationary').checked=el('musala').checked=el('resume').checked=false;el('schedule').textContent='Memeriksa jadwal…';run('logout')}
+el('logout').onclick=()=>{el('schedule').textContent='Memeriksa jadwal…';run('logout')}
 el('question').onclick=e=>{
   if(e.target.tagName==='BUTTON') run('reply',{answer:e.target.dataset.answer||e.target.textContent})
 }
