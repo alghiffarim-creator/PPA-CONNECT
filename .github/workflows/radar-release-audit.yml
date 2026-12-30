@@ -21,7 +21,7 @@ jobs:
           sdk=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '35.*' | sort -V | tail -1)
           test -x "$sdk/apksigner"
           echo "$sdk" >> "$GITHUB_PATH"
-          apk=backend/app/downloads/PPA-Radar-V10.6-Android.apk
+          apk=backend/app/downloads/PPA-Radar-V10.7-Android.apk
           sha256sum "$apk"
           "$sdk/apksigner" verify --verbose --print-certs "$apk"
       - name: Verify using the repository release checks and ClamAV
@@ -33,5 +33,5 @@ jobs:
           sudo freshclam --stdout || true
           clamscan --version
           bash ops/check-android-release.sh
-          unzip -q backend/app/downloads/PPA-Radar-V10.6-Android.apk -d "$RUNNER_TEMP/radar"
+          unzip -q backend/app/downloads/PPA-Radar-V10.7-Android.apk -d "$RUNNER_TEMP/radar"
           clamscan --recursive --infected --fail-if-cvd-older-than=7 --alert-exceeds-max=yes "$RUNNER_TEMP/radar"
